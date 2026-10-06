@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/target_v2/
+src-tauri/gen/
+
+# 日志
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.suo
+*.user
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 本地临时
+*.local
