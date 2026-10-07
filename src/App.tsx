@@ -18,8 +18,16 @@ import DiffView from "./components/DiffView";
 import StartTab from "./components/StartTab";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
 import Modal, { type ModalState } from "./components/Modal";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const TERM_MAX_LINES = 2000;
+
+// ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
+const APP_INFO = {
+  name: "GitPilot",
+  version: "0.2.1", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-07",
+};
 
 interface TermTab {
   id: string;
@@ -196,7 +204,7 @@ export default function App() {
       .catch((e) => setError(String(e)));
   }, []);
 
-  // 侧栏每个仓库的工作区改动数（仓库列表变化时 + 每 10 秒轮询）
+  // 侧栏每个仓库的工作区改动数（仓库列表变化时刷新）
   const loadRepoChanges = useCallback(async () => {
     const rs = reposRef.current;
     const entries = await Promise.all(
@@ -211,10 +219,53 @@ export default function App() {
     setRepoChanges(Object.fromEntries(entries));
   }, []);
 
+  // 改动数自动刷新：进入软件先刷一次；窗口聚焦时每 30 秒刷新，失焦（后台/托盘）暂停
   useEffect(() => {
-    loadRepoChanges();
-    const id = window.setInterval(loadRepoChanges, 10000);
-    return () => window.clearInterval(id);
+    let mounted = true;
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
+
+    const refreshNow = () => {
+      if (mounted) loadRepoChanges();
+    };
+    const start = () => {
+      if (timer !== undefined) return;
+      timer = window.setInterval(refreshNow, 30_000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+
+    // 进入软件：立即刷新一次并启动定时器
+    refreshNow();
+    start();
+
+    // 聚焦状态变化：聚焦恢复刷新并继续定时，失焦暂停
+    getCurrentWindow()
+      .onFocusChanged(({ payload }) => {
+        if (!mounted) return;
+        if (payload) {
+          refreshNow();
+          start();
+        } else {
+          stop();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        /* 事件不可用时不暂停，仅按定时刷新 */
+      });
+
+    return () => {
+      mounted = false;
+      stop();
+      unlisten?.();
+    };
   }, [loadRepoChanges]);
 
   const refresh = useCallback(
@@ -690,9 +741,9 @@ export default function App() {
     ask({
       kind: "about",
       title: "软件介绍",
-      appName: "GitPilot",
-      version: "0.2.0",
-      date: "2026-10-07",
+      appName: APP_INFO.name,
+      version: APP_INFO.version,
+      date: APP_INFO.updateDate,
       features: [
         "多仓库管理：分组、拖拽排序、别名、右键快速操作",
         "工作区改动预览：单栏/分栏 diff、逐文件暂存/撤销",
