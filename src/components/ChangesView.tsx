@@ -1,8 +1,14 @@
+import { api, copyText, fileAbsPath } from "../api";
 import type { FileChange, RepoStatus } from "../types";
+import type { MenuItem } from "./ContextMenu";
 
 interface Props {
+  repoPath: string;
   status: RepoStatus | null;
   onOpenFile: (fc: FileChange) => void;
+  onGitOp: (op: "add" | "unstage" | "discard", fc: FileChange) => void;
+  onError: (msg: string | null) => void;
+  openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -15,7 +21,24 @@ const STATUS_LABEL: Record<string, string> = {
   "?": "?",
 };
 
-export default function ChangesView({ status, onOpenFile }: Props) {
+const STATUS_TEXT: Record<string, string> = {
+  M: "已修改",
+  A: "已新增",
+  D: "已删除",
+  R: "已重命名",
+  U: "未合并",
+  C: "已复制",
+  "?": "未跟踪",
+};
+
+export default function ChangesView({
+  repoPath,
+  status,
+  onOpenFile,
+  onGitOp,
+  onError,
+  openMenu,
+}: Props) {
   if (!status) {
     return <div className="center-hint">加载中…</div>;
   }
@@ -34,6 +57,21 @@ export default function ChangesView({ status, onOpenFile }: Props) {
     else groups[2].items.push(c);
   }
   const visible = groups.filter((g) => g.items.length > 0);
+
+  const fileMenu = (e: React.MouseEvent, c: FileChange) => {
+    const abs = fileAbsPath(repoPath, c.path);
+    const items: MenuItem[] = [
+      { label: "打开文件", disabled: c.is_dir, onClick: () => api.openFile(abs).catch((x) => onError(String(x))) },
+      { label: "打开文件所在目录", disabled: c.is_dir, onClick: () => api.openInFolder(abs).catch((x) => onError(String(x))) },
+      { separator: true },
+      { label: "复制文件名", onClick: () => copyText(c.path.split(/[\\/]/).pop() ?? c.path).then((ok) => ok || onError("复制失败")) },
+      { label: "复制全部路径", onClick: () => copyText(abs).then((ok) => ok || onError("复制失败")) },
+      { separator: true },
+      { label: c.staged ? "取消暂存（−）" : "暂存文件（＋）", disabled: c.is_dir, onClick: () => onGitOp(c.staged ? "unstage" : "add", c) },
+      { label: c.status === "?" ? "删除文件（撤销）" : "撤销更改", danger: true, onClick: () => onGitOp("discard", c) },
+    ];
+    openMenu(e, items);
+  };
 
   if (visible.length === 0) {
     return (
@@ -54,10 +92,47 @@ export default function ChangesView({ status, onOpenFile }: Props) {
               key={c.path}
               className="file-row"
               onClick={() => onOpenFile(c)}
-              title={`${c.status === "?" ? "未跟踪" : c.status === "U" ? "未合并" : c.status === "D" ? "已删除" : "已修改"}：${c.path}`}
+              onContextMenu={(e) => fileMenu(e, c)}
+              title={`${STATUS_TEXT[c.status] ?? c.status}：${c.path}（右键更多操作）`}
             >
               <span className={`badge badge-${c.status}`}>
                 {STATUS_LABEL[c.status] ?? c.status}
+              </span>
+              <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+                {c.status === "?" && (
+                  <button
+                    className="icon-btn row-act"
+                    title="暂存文件（git add）"
+                    onClick={() => onGitOp("add", c)}
+                  >
+                    ＋
+                  </button>
+                )}
+                {c.staged && (
+                  <button
+                    className="icon-btn row-act"
+                    title="取消暂存（保留改动）"
+                    onClick={() => onGitOp("unstage", c)}
+                  >
+                    −
+                  </button>
+                )}
+                {(!c.staged || c.unstaged) && c.status !== "?" && (
+                  <button
+                    className="icon-btn row-act"
+                    title="暂存文件（git add）"
+                    onClick={() => onGitOp("add", c)}
+                  >
+                    ＋
+                  </button>
+                )}
+                <button
+                  className="icon-btn row-act danger"
+                  title={c.status === "?" ? "删除未跟踪文件（二次确认）" : "撤销更改（二次确认）"}
+                  onClick={() => onGitOp("discard", c)}
+                >
+                  ↺
+                </button>
               </span>
               <span className="file-path">{c.path}</span>
               {c.original && <span className="file-sub">原: {c.original}</span>}

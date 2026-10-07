@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BranchInfo,
   CommitFile,
   CommitInfo,
   DiffResult,
   FileChange,
   FileContent,
+  PkgProject,
   RepoConfig,
   RepoStatus,
 } from "./types";
@@ -13,7 +15,10 @@ export const api = {
   getRepos: () => invoke<RepoConfig[]>("get_repos"),
   addRepo: (path: string) => invoke<RepoConfig[]>("add_repo", { path }),
   removeRepo: (path: string) => invoke<RepoConfig[]>("remove_repo", { path }),
+  updateRepos: (repos: RepoConfig[]) =>
+    invoke<RepoConfig[]>("update_repos", { repos }),
   repoStatus: (path: string) => invoke<RepoStatus>("repo_status", { path }),
+  repoChangesCount: (path: string) => invoke<number>("repo_changes_count", { path }),
   gitLog: (path: string, limit: number) =>
     invoke<CommitInfo[]>("git_log", { path, limit }),
   fileDiff: (path: string, file: string, staged: boolean) =>
@@ -25,13 +30,49 @@ export const api = {
   commitFileDiff: (path: string, hash: string, file: string) =>
     invoke<DiffResult>("commit_file_diff", { path, hash, file }),
   openCmd: (path: string) => invoke<void>("open_cmd", { path }),
-  scanGitRepos: (dir: string) => invoke<string[]>("scan_git_repos", { dir }),
+  gitPull: (path: string) => invoke<void>("git_pull", { path }),
+  gitCommit: (path: string, message: string) =>
+    invoke<void>("git_commit", { path, message }),
+  gitPush: (path: string) => invoke<void>("git_push", { path }),
+  gitBranches: (path: string) => invoke<BranchInfo[]>("git_branches", { path }),
+  gitCheckout: (path: string, branch: string) =>
+    invoke<void>("git_checkout", { path, branch }),
+  gitResetCommit: (path: string, hash: string, hard: boolean) =>
+    invoke<void>("git_reset_commit", { path, hash, hard }),
+  gitAdd: (path: string, file: string) => invoke<void>("git_add", { path, file }),
+  gitUnstage: (path: string, file: string) =>
+    invoke<void>("git_unstage", { path, file }),
+  gitDiscard: (path: string, file: string, untracked: boolean) =>
+    invoke<void>("git_discard", { path, file, untracked }),
+  openFile: (path: string) => invoke<void>("open_file", { path }),
+  openInFolder: (path: string) => invoke<void>("open_in_folder", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  scanPackageJson: (path: string) =>
+    invoke<PkgProject[]>("scan_package_json", { path }),
+  runNpm: (path: string, script: string) =>
+    invoke<void>("run_npm", { path, script }),
+  termNew: (path: string) => invoke<string>("term_new", { path }),
+  termExec: (id: string, command: string) =>
+    invoke<void>("term_exec", { id, command }),
+  termEcho: (id: string, text: string) => invoke<void>("term_echo", { id, text }),
+  termStop: (id: string) => invoke<void>("term_stop", { id }),
 };
+
+/** 仓库在磁盘上的完整路径（用于打开文件/目录） */
+export function fileAbsPath(repoPath: string, file: string): string {
+  const sep = repoPath.includes("/") ? "/" : "\\";
+  return `${repoPath.replace(/[\\/]+$/, "")}${sep}${file.replace(/^[\\/]+/, "")}`;
+}
 
 export function repoName(path: string): string {
   const p = path.replace(/[\\/]+$/, "");
   const parts = p.split(/[\\/]/);
   return parts[parts.length - 1] || p;
+}
+
+/** 仓库显示名：有别名显示 "别名(文件夹名)"，否则文件夹名 */
+export function repoDisplayName(r: RepoConfig): string {
+  return r.alias?.trim() ? `${r.alias.trim()}(${r.name})` : r.name;
 }
 
 export function timeAgo(iso: string): string {
@@ -51,6 +92,31 @@ export function timeAgo(iso: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+/** 复制文本到剪贴板（WebView2 支持；失败时回退到 execCommand） */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* 继续尝试回退 */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 // 打开文件选择对话框（原生）

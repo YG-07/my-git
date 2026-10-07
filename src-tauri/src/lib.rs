@@ -1,4 +1,5 @@
 mod git;
+mod terminal;
 
 #[tauri::command]
 fn get_repos(app: tauri::AppHandle) -> Vec<git::RepoConfig> {
@@ -55,8 +56,106 @@ fn open_cmd(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn scan_git_repos(dir: String) -> Result<Vec<String>, String> {
-    git::scan_git_repos(&dir)
+fn update_repos(
+    app: tauri::AppHandle,
+    repos: Vec<git::RepoConfig>,
+) -> Result<Vec<git::RepoConfig>, String> {
+    git::update_repos(&app, repos)
+}
+
+#[tauri::command]
+fn git_pull(path: String) -> Result<(), String> {
+    git::git_pull(&path)
+}
+
+#[tauri::command]
+fn repo_changes_count(path: String) -> Result<u32, String> {
+    git::repo_changes_count(&path)
+}
+
+#[tauri::command]
+fn git_commit(path: String, message: String) -> Result<(), String> {
+    git::git_commit(&path, &message)
+}
+
+#[tauri::command]
+fn git_push(path: String) -> Result<(), String> {
+    git::git_push(&path)
+}
+
+#[tauri::command]
+fn git_branches(path: String) -> Result<Vec<git::BranchInfo>, String> {
+    git::git_branches(&path)
+}
+
+#[tauri::command]
+fn git_checkout(path: String, branch: String) -> Result<(), String> {
+    git::git_checkout(&path, &branch)
+}
+
+#[tauri::command]
+fn git_reset_commit(path: String, hash: String, hard: bool) -> Result<(), String> {
+    git::git_reset_commit(&path, &hash, hard)
+}
+
+#[tauri::command]
+fn git_add(path: String, file: String) -> Result<(), String> {
+    git::git_add(&path, &file)
+}
+
+#[tauri::command]
+fn git_unstage(path: String, file: String) -> Result<(), String> {
+    git::git_unstage(&path, &file)
+}
+
+#[tauri::command]
+fn git_discard(path: String, file: String, untracked: bool) -> Result<(), String> {
+    git::git_discard(&path, &file, untracked)
+}
+
+#[tauri::command]
+fn open_file(path: String) -> Result<(), String> {
+    git::open_file(&path)
+}
+
+#[tauri::command]
+fn open_in_folder(path: String) -> Result<(), String> {
+    git::open_in_folder(&path)
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    git::open_folder(&path)
+}
+
+#[tauri::command]
+fn scan_package_json(path: String) -> Result<Vec<git::PkgProject>, String> {
+    git::scan_package_json(&path)
+}
+
+#[tauri::command]
+fn run_npm(path: String, script: String) -> Result<(), String> {
+    git::run_npm(&path, &script)
+}
+
+#[tauri::command]
+fn term_new(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    terminal::term_new(&app, &path)
+}
+
+#[tauri::command]
+fn term_exec(app: tauri::AppHandle, id: String, command: String) -> Result<(), String> {
+    terminal::term_exec(&app, &id, &command)
+}
+
+#[tauri::command]
+fn term_echo(app: tauri::AppHandle, id: String, text: String) -> Result<(), String> {
+    terminal::term_echo(&app, &id, &text)
+}
+
+#[tauri::command]
+fn term_stop(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    terminal::term_stop(&app, &id)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -67,6 +166,7 @@ pub fn run() {
             get_repos,
             add_repo,
             remove_repo,
+            update_repos,
             repo_status,
             git_log,
             file_diff,
@@ -74,7 +174,25 @@ pub fn run() {
             commit_files,
             commit_file_diff,
             open_cmd,
-            scan_git_repos
+            git_pull,
+            repo_changes_count,
+            git_commit,
+            git_push,
+            git_branches,
+            git_checkout,
+            git_reset_commit,
+            git_add,
+            git_unstage,
+            git_discard,
+            open_file,
+            open_in_folder,
+            open_folder,
+            scan_package_json,
+            run_npm,
+            term_new,
+            term_exec,
+            term_echo,
+            term_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -3,6 +3,10 @@
 export interface RepoConfig {
   path: string;
   name: string;
+  alias?: string | null;
+  group: string;
+  group_order: number;
+  order: number;
 }
 
 export interface FileChange {
@@ -47,6 +51,32 @@ export interface FileContent {
   truncated: boolean;
 }
 
+export interface BranchInfo {
+  name: string;
+  current: boolean;
+  remote: boolean;
+}
+
+export interface PkgScript {
+  name: string;
+  cmd: string;
+}
+
+export interface PkgProject {
+  dir: string;
+  path: string;
+  scripts: PkgScript[];
+}
+
+/** 内嵌终端的一行输出（id 指明所属会话） */
+export interface TermLine {
+  id: string;
+  text: string;
+  is_err: boolean;
+}
+
+export type ThemeKey = "dark" | "light" | "eye";
+
 // 主区域视图
 export type View =
   | { kind: "list" }
@@ -57,3 +87,5 @@ export type View =
       original?: string | null;
       commitHash?: string;
     };
+
+export type TabKey = "changes" | "log" | "start";

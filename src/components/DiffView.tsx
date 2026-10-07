@@ -15,6 +15,8 @@ interface Props {
 /** 单文件渲染行数上限，防止超大文件卡死界面 */
 const MAX_RENDER_LINES = 10000;
 
+type DiffLayout = "inline" | "split";
+
 function parseContent(content: string): ParsedDiff {
   const raw = content.split("\n");
   if (raw.length > 0 && raw[raw.length - 1] === "") raw.pop();
@@ -42,6 +44,89 @@ const STATUS_LABEL: Record<string, string> = {
   "?": "?",
 };
 
+function lineClass(t: DiffLine["type"]): string {
+  switch (t) {
+    case "add":
+      return "add";
+    case "remove":
+      return "remove";
+    case "hunk":
+      return "hunk";
+    case "meta":
+      return "meta";
+    case "file":
+      return "filehdr";
+    case "nonewline":
+      return "nonewline";
+    default:
+      return "context";
+  }
+}
+
+/** 分栏（左右对比）表格：context 双栏同格，add 只进右栏，remove 只进左栏 */
+function SplitTable({ lines }: { lines: DiffLine[] }) {
+  return (
+    <div className="diff-split">
+      <div className="diff-split-head">
+        <span className="diff-split-col">旧版本</span>
+        <span className="diff-split-col">新版本</span>
+      </div>
+      {lines.map((l, i) => {
+        const span = l.type === "hunk" || l.type === "meta" || l.type === "file" || l.type === "nonewline";
+        const isAdd = l.type === "add";
+        const isRemove = l.type === "remove";
+        return (
+          <div key={i} className={`diff-split-row ${span ? "span" : ""}`}>
+            <div
+              className={`diff-cell ${span ? "cell-span" : ""} ${
+                isAdd ? "cell-empty" : isRemove ? "remove" : "context"
+              }`}
+            >
+              {!span && !isAdd && (
+                <span className="gutter gutter-old">{l.oldNo ?? ""}</span>
+              )}
+              {span ? (
+                <span className="line-text">{l.text}</span>
+              ) : (
+                !isAdd && <span className="line-text">{l.text}</span>
+              )}
+            </div>
+            <div
+              className={`diff-cell ${span ? "cell-span" : ""} ${
+                isAdd ? "add" : isRemove ? "cell-empty" : "context"
+              }`}
+            >
+              {!span && !isRemove && (
+                <span className="gutter gutter-new">{l.newNo ?? ""}</span>
+              )}
+              {span ? (
+                <span className="line-text">{l.text}</span>
+              ) : (
+                !isRemove && <span className="line-text">{l.text}</span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 单栏（行内）表格 */
+function InlineTable({ lines }: { lines: DiffLine[] }) {
+  return (
+    <div className="diff-table">
+      {lines.map((l, i) => (
+        <div key={i} className={`diff-row ${lineClass(l.type)}`}>
+          <span className="gutter gutter-old">{l.oldNo ?? ""}</span>
+          <span className="gutter gutter-new">{l.newNo ?? ""}</span>
+          <span className="line-text">{l.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function DiffView({
   repoPath,
   view,
@@ -53,6 +138,14 @@ export default function DiffView({
   const [parsed, setParsed] = useState<ParsedDiff | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const [layout, setLayout] = useState<DiffLayout>(() =>
+    localStorage.getItem("gpDiffLayout") === "split" ? "split" : "inline",
+  );
+
+  // 记住布局设置
+  useEffect(() => {
+    localStorage.setItem("gpDiffLayout", layout);
+  }, [layout]);
 
   const fileInfo = useMemo(
     () => status?.changes.find((c) => c.path === view.file) ?? null,
@@ -60,6 +153,9 @@ export default function DiffView({
   );
   const canToggle =
     fileInfo !== null && fileInfo.staged && fileInfo.unstaged;
+  // 未跟踪文件没有 diff 结构，无法分栏
+  const isUntracked = view.mode === "untracked";
+  const effectiveLayout = isUntracked ? "inline" : layout;
 
   useEffect(() => {
     let cancelled = false;
@@ -146,6 +242,22 @@ export default function DiffView({
           </div>
         )}
         <div className="diff-toolbar-right">
+          {!isUntracked && (
+            <div className="seg" title="对比视图（自动记住）">
+              <button
+                className={`seg-btn ${effectiveLayout === "inline" ? "active" : ""}`}
+                onClick={() => setLayout("inline")}
+              >
+                单栏
+              </button>
+              <button
+                className={`seg-btn ${effectiveLayout === "split" ? "active" : ""}`}
+                onClick={() => setLayout("split")}
+              >
+                分栏
+              </button>
+            </div>
+          )}
           <button className="btn small" onClick={() => setReload((r) => r + 1)}>
             ⟳ 刷新
           </button>
@@ -162,27 +274,20 @@ export default function DiffView({
         )}
         {!loading && parsed && !parsed.binary && !parsed.empty && (
           <div className="diff-scroll">
-            <div className="diff-table">
-              {truncatedRender.map((l, i) => (
-                <div
-                  key={i}
-                  className={`diff-row ${l.type === "add" ? "add" : l.type === "remove" ? "remove" : l.type === "hunk" ? "hunk" : l.type === "meta" ? "meta" : l.type === "file" ? "filehdr" : l.type === "nonewline" ? "nonewline" : "context"}`}
-                >
-                  <span className="gutter gutter-old">{l.oldNo ?? ""}</span>
-                  <span className="gutter gutter-new">{l.newNo ?? ""}</span>
-                  <span className="line-text">{l.text}</span>
-                </div>
-              ))}
-              {lines.length > MAX_RENDER_LINES && (
-                <div className="diff-row meta">
-                  <span className="gutter" />
-                  <span className="gutter" />
-                  <span className="line-text">
-                    … 文件较大，仅展示前 {MAX_RENDER_LINES} 行
-                  </span>
-                </div>
-              )}
-            </div>
+            {effectiveLayout === "split" ? (
+              <SplitTable lines={truncatedRender} />
+            ) : (
+              <InlineTable lines={truncatedRender} />
+            )}
+            {lines.length > MAX_RENDER_LINES && (
+              <div className="diff-row meta">
+                <span className="gutter" />
+                <span className="gutter" />
+                <span className="line-text">
+                  … 文件较大，仅展示前 {MAX_RENDER_LINES} 行
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

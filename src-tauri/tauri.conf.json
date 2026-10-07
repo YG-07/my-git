@@ -15,8 +15,8 @@
         "title": "GitPilot · 本地 Git 工具",
         "width": 1280,
         "height": 800,
-        "minWidth": 940,
-        "minHeight": 600,
+        "minWidth": 720,
+        "minHeight": 480,
         "center": true
       }
     ],

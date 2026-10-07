@@ -1,12 +1,24 @@
-import { useState } from "react";
-import { api, timeAgo } from "../api";
+import { api, copyText, fileAbsPath, timeAgo } from "../api";
 import type { CommitFile, CommitInfo } from "../types";
+import type { MenuItem } from "./ContextMenu";
+
+export interface CommitDetail {
+  hash: string;
+  info: CommitInfo;
+  files: CommitFile[];
+}
 
 interface Props {
   repoPath: string;
   logs: CommitInfo[];
+  selected: CommitDetail | null;
+  filesLoading: boolean;
+  onOpenCommit: (c: CommitInfo) => void;
+  onBackList: () => void;
   onOpenCommitDiff: (hash: string, file: string) => void;
+  onResetCommit: (hash: string, message: string) => void;
   onError: (msg: string | null) => void;
+  openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
 }
 
 function formatDate(iso: string): string {
@@ -25,44 +37,82 @@ const FILE_STATUS_LABEL: Record<string, string> = {
   U: "U",
 };
 
-export default function LogView({ repoPath, logs, onOpenCommitDiff, onError }: Props) {
-  const [selected, setSelected] = useState<{
-    hash: string;
-    info: CommitInfo;
-    files: CommitFile[];
-  } | null>(null);
-  const [filesLoading, setFilesLoading] = useState(false);
+const FILE_STATUS_TEXT: Record<string, string> = {
+  M: "已修改",
+  A: "已新增",
+  D: "已删除",
+  R: "已重命名",
+  C: "已复制",
+  U: "未合并",
+};
 
-  const openCommit = async (c: CommitInfo) => {
-    setFilesLoading(true);
-    try {
-      const files = await api.commitFiles(repoPath, c.hash);
-      setSelected({ hash: c.hash, info: c, files });
-    } catch (e) {
-      onError(String(e));
-      setSelected({ hash: c.hash, info: c, files: [] });
-    } finally {
-      setFilesLoading(false);
-    }
+export default function LogView({
+  repoPath,
+  logs,
+  selected,
+  filesLoading,
+  onOpenCommit,
+  onBackList,
+  onOpenCommitDiff,
+  onResetCommit,
+  onError,
+  openMenu,
+}: Props) {
+  const commitMenu = (e: React.MouseEvent, c: CommitInfo) => {
+    const items: MenuItem[] = [
+      { label: "复制 hash 值", onClick: () => copyText(c.hash).then((ok) => ok || onError("复制失败")) },
+      { separator: true },
+      {
+        label: "回滚至此提交…",
+        danger: true,
+        onClick: () => onResetCommit(c.hash, `${c.short_hash} ${c.message}`),
+      },
+    ];
+    openMenu(e, items);
+  };
+
+  const fileMenu = (e: React.MouseEvent, f: CommitFile) => {
+    const abs = fileAbsPath(repoPath, f.path);
+    const items: MenuItem[] = [
+      { label: "打开文件", onClick: () => api.openFile(abs).catch((x) => onError(String(x))) },
+      { label: "打开文件所在目录", onClick: () => api.openInFolder(abs).catch((x) => onError(String(x))) },
+      { separator: true },
+      { label: "复制文件名", onClick: () => copyText(f.path.split(/[\\/]/).pop() ?? f.path).then((ok) => ok || onError("复制失败")) },
+      { label: "复制全部路径", onClick: () => copyText(abs).then((ok) => ok || onError("复制失败")) },
+    ];
+    openMenu(e, items);
   };
 
   if (selected) {
     return (
       <div className="commit-detail">
         <div className="commit-detail-head">
-          <button className="btn small" onClick={() => setSelected(null)}>
+          <button className="btn small" onClick={onBackList}>
             ‹ 返回列表
           </button>
-          <div className="commit-detail-title" title={selected.info.message}>
-            {selected.info.message}
+          <div className="commit-detail-body">
+            <div className="commit-detail-title" title={selected.info.message}>
+              {selected.info.message}
+            </div>
+            <div className="commit-detail-meta">
+              <span className="commit-hash full" title="完整 hash（可选中复制）">
+                {selected.info.hash}
+              </span>
+              <span>{selected.info.author}</span>
+              <span>{formatDate(selected.info.date)}</span>
+            </div>
           </div>
-          <div className="commit-detail-meta">
-            <span className="commit-hash">#{selected.info.short_hash}</span>
-            <span>{selected.info.author}</span>
-            <span>{formatDate(selected.info.date)}</span>
+          <div className="commit-detail-actions">
+            <button
+              className="btn small"
+              title="复制完整 hash"
+              onClick={() => copyText(selected.info.hash)}
+            >
+              复制 hash
+            </button>
           </div>
         </div>
-        <div className="group-title">本次提交改动的文件</div>
+        <div className="group-title">本次提交改动的文件（右键更多操作）</div>
         {filesLoading && <div className="hint">加载中…</div>}
         {!filesLoading && selected.files.length === 0 && (
           <div className="hint">该提交没有文件改动</div>
@@ -73,7 +123,8 @@ export default function LogView({ repoPath, logs, onOpenCommitDiff, onError }: P
               key={f.path}
               className="file-row"
               onClick={() => onOpenCommitDiff(selected.hash, f.path)}
-              title={`${f.status === "D" ? "已删除" : f.status === "A" ? "已新增" : "已修改"}：${f.path}`}
+              onContextMenu={(e) => fileMenu(e, f)}
+              title={`${FILE_STATUS_TEXT[f.status] ?? f.status}：${f.path}（右键更多操作）`}
             >
               <span className={`badge badge-${f.status}`}>
                 {FILE_STATUS_LABEL[f.status] ?? f.status}
@@ -94,7 +145,13 @@ export default function LogView({ repoPath, logs, onOpenCommitDiff, onError }: P
   return (
     <div className="log-view">
       {logs.map((c) => (
-        <div key={c.hash} className="commit-item" onClick={() => openCommit(c)}>
+        <div
+          key={c.hash}
+          className="commit-item"
+          onClick={() => onOpenCommit(c)}
+          onContextMenu={(e) => commitMenu(e, c)}
+          title="点击查看改动 · 右键复制 hash / 回滚"
+        >
           <div className="commit-item-main">
             <span className="commit-dot" />
             <div className="commit-item-body">
@@ -102,7 +159,9 @@ export default function LogView({ repoPath, logs, onOpenCommitDiff, onError }: P
                 {c.message}
               </div>
               <div className="commit-meta">
-                <span className="commit-hash">{c.short_hash}</span>
+                <span className="commit-hash" title={c.hash}>
+                  {c.short_hash}
+                </span>
                 <span>{c.author}</span>
                 <span>{timeAgo(c.date)}</span>
               </div>

@@ -1,13 +1,17 @@
-import type { RepoConfig, RepoStatus } from "../types";
+import type { RepoConfig, RepoStatus, TabKey } from "../types";
 
 interface Props {
   repo: RepoConfig;
   status: RepoStatus | null;
   busy: boolean;
-  tab: "changes" | "log";
-  onTabChange: (t: "changes" | "log") => void;
+  tab: TabKey;
+  onTabChange: (t: TabKey) => void;
   onRefresh: () => void;
   onOpenCmd: () => void;
+  onSwitchBranch: () => void;
+  onPull: () => void;
+  onCommit: () => void;
+  onPush: () => void;
 }
 
 export default function RepoHeader({
@@ -18,9 +22,12 @@ export default function RepoHeader({
   onTabChange,
   onRefresh,
   onOpenCmd,
+  onSwitchBranch,
+  onPull,
+  onCommit,
+  onPush,
 }: Props) {
-  const hasChanges =
-    status !== null && status.changes.length > 0;
+  const hasChanges = status !== null && status.changes.length > 0;
   const stats =
     status && (status.insertions > 0 || status.deletions > 0)
       ? `＋${status.insertions} −${status.deletions}`
@@ -31,11 +38,15 @@ export default function RepoHeader({
       <div className="repo-title-row">
         <div className="repo-title-wrap">
           <span className="repo-title" title={repo.path}>
-            {repo.name}
+            {repo.alias?.trim() ? `${repo.alias.trim()}(${repo.name})` : repo.name}
           </span>
           {status && (
-            <span className="branch-chip" title="当前分支">
-              ⎇ {status.branch}
+            <span
+              className="branch-chip clickable"
+              title="点击切换分支"
+              onClick={onSwitchBranch}
+            >
+              ⎇ {status.branch} ▾
             </span>
           )}
           {hasChanges && (
@@ -47,6 +58,29 @@ export default function RepoHeader({
         <div className="header-btns">
           <button className="btn small" onClick={onOpenCmd} title="在仓库目录打开 CMD 控制台">
             ▸ 打开 CMD
+          </button>
+          <button
+            className="btn small git-act"
+            onClick={onPull}
+            disabled={busy}
+            title="git pull（输出显示在下方终端）"
+          >
+            ↓ 拉取
+          </button>
+          <button
+            className="btn small git-act"
+            onClick={onCommit}
+            title="提交暂存区内容"
+          >
+            ✓ 提交…
+          </button>
+          <button
+            className="btn small git-act"
+            onClick={onPush}
+            disabled={busy}
+            title="git push（输出显示在下方终端）"
+          >
+            ↑ 推送
           </button>
           <button
             className="btn small"
@@ -70,6 +104,12 @@ export default function RepoHeader({
           onClick={() => onTabChange("log")}
         >
           提交记录
+        </div>
+        <div
+          className={`tab ${tab === "start" ? "active" : ""}`}
+          onClick={() => onTabChange("start")}
+        >
+          启动
         </div>
       </div>
     </div>

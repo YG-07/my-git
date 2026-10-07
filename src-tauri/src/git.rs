@@ -27,6 +27,40 @@ const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
 pub struct RepoConfig {
     pub path: String,
     pub name: String,
+    /// 用户设置的别名（显示为 "别名(文件夹名)"）
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// 分组名，空字符串 = 默认分组
+    #[serde(default)]
+    pub group: String,
+    /// 分组排序值（同组仓库共享；分组顺序取组内最小值）
+    #[serde(default)]
+    pub group_order: i32,
+    /// 组内排序值
+    #[serde(default)]
+    pub order: i32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct BranchInfo {
+    pub name: String,
+    pub current: bool,
+    pub remote: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PkgScript {
+    pub name: String,
+    pub cmd: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PkgProject {
+    /// package.json 所在目录
+    pub dir: String,
+    /// package.json 完整路径
+    pub path: String,
+    pub scripts: Vec<PkgScript>,
 }
 
 #[derive(Serialize, Clone)]
@@ -122,7 +156,14 @@ pub fn add_repo(app: &tauri::AppHandle, path: String) -> Result<Vec<RepoConfig>,
     let f = repos_file(app)?;
     let mut repos = load_repos(&f);
     if !repos.iter().any(|r| r.path == path) {
-        repos.push(RepoConfig { path, name });
+        repos.push(RepoConfig {
+            path,
+            name,
+            alias: None,
+            group: String::new(),
+            group_order: 0,
+            order: repos.len() as i32,
+        });
         save_repos(&f, &repos)?;
     }
     Ok(repos)
@@ -132,6 +173,17 @@ pub fn remove_repo(app: &tauri::AppHandle, path: String) -> Result<Vec<RepoConfi
     let f = repos_file(app)?;
     let mut repos = load_repos(&f);
     repos.retain(|r| r.path != path);
+    save_repos(&f, &repos)?;
+    Ok(repos)
+}
+
+/// 整体保存仓库列表（分组、别名、排序等变更均由前端回传整个列表）。
+/// 旧的 repos.json（仅 path/name 的数组）会被 serde 的 default 自动补齐新字段。
+pub fn update_repos(
+    app: &tauri::AppHandle,
+    repos: Vec<RepoConfig>,
+) -> Result<Vec<RepoConfig>, String> {
+    let f = repos_file(app)?;
     save_repos(&f, &repos)?;
     Ok(repos)
 }
@@ -238,6 +290,19 @@ fn common_git_paths() -> Vec<PathBuf> {
 }
 
 fn run_git(repo: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    run_git_timeout(repo, args, GIT_TIMEOUT)
+}
+
+/// 网络操作（拉取/推送）可能超过本地命令的 10 秒上限，单独放宽超时。
+fn run_git_long(repo: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    run_git_timeout(repo, args, Duration::from_secs(180))
+}
+
+fn run_git_timeout(
+    repo: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let (tx, rx) = mpsc::channel();
     let repo = repo.to_string();
     let exe = git_exe();
@@ -257,7 +322,7 @@ fn run_git(repo: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     });
 
     let out: std::io::Result<std::process::Output> = rx
-        .recv_timeout(GIT_TIMEOUT)
+        .recv_timeout(timeout)
         .map_err(|_| "git 命令执行超时".to_string())?;
     let out = out.map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -568,6 +633,251 @@ pub fn file_content(repo: &str, file: &str) -> Result<FileContent, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Git 操作：拉取 / 提交 / 推送 / 分支 / 回滚 / 暂存 / 撤销
+// ---------------------------------------------------------------------------
+
+/// 工作区改动文件数（侧栏徽标）：status --porcelain 非空行数
+pub fn repo_changes_count(repo: &str) -> Result<u32, String> {
+    let out = run_git(repo, &["status", "--porcelain"])?;
+    let text = String::from_utf8_lossy(&out);
+    Ok(text.lines().filter(|l| !l.trim().is_empty()).count() as u32)
+}
+
+pub fn git_pull(repo: &str) -> Result<(), String> {
+    run_git_long(repo, &["pull"])?;
+    Ok(())
+}
+
+/// 提交暂存区内容（-m 传参，避免消息注入命令行）
+pub fn git_commit(repo: &str, message: &str) -> Result<(), String> {
+    let msg = message.trim();
+    if msg.is_empty() {
+        return Err("提交信息不能为空".into());
+    }
+    run_git(repo, &["commit", "-m", msg])?;
+    Ok(())
+}
+
+pub fn git_push(repo: &str) -> Result<(), String> {
+    run_git_long(repo, &["push"])?;
+    Ok(())
+}
+
+pub fn git_branches(repo: &str) -> Result<Vec<BranchInfo>, String> {
+    let mut branches: Vec<BranchInfo> = Vec::new();
+    if let Ok(out) = run_git(repo, &["branch", "--format=%(HEAD)%00%(refname:short)"]) {
+        let text = String::from_utf8_lossy(&out);
+        for line in text.lines() {
+            let mut it = line.split('\u{0}');
+            let head = it.next().unwrap_or("");
+            let name = it.next().unwrap_or("").trim();
+            if name.is_empty() {
+                continue;
+            }
+            branches.push(BranchInfo {
+                name: name.to_string(),
+                current: head == "*",
+                remote: false,
+            });
+        }
+    }
+    // 远程分支（去重，本地已跟踪同名则不重复列出）
+    if let Ok(out) = run_git(repo, &["branch", "-r", "--format=%(refname:short)"]) {
+        let text = String::from_utf8_lossy(&out);
+        for line in text.lines() {
+            let name = line.trim();
+            if name.is_empty() || branches.iter().any(|b| b.name == name) {
+                continue;
+            }
+            branches.push(BranchInfo {
+                name: name.to_string(),
+                current: false,
+                remote: true,
+            });
+        }
+    }
+    Ok(branches)
+}
+
+pub fn git_checkout(repo: &str, branch: &str) -> Result<(), String> {
+    if branch.starts_with("origin/") {
+        // 远程分支 → 创建同名本地跟踪分支
+        let short = &branch["origin/".len()..];
+        if short.is_empty() {
+            return Err("分支名无效".into());
+        }
+        run_git(repo, &["checkout", "-b", short, branch])?;
+    } else {
+        run_git(repo, &["checkout", branch])?;
+    }
+    Ok(())
+}
+
+/// 回滚至此提交：hard 丢弃该提交之后的提交与工作区改动；soft 仅移动 HEAD，保留改动。
+pub fn git_reset_commit(repo: &str, hash: &str, hard: bool) -> Result<(), String> {
+    if hard {
+        run_git(repo, &["reset", "--hard", hash])?;
+    } else {
+        run_git(repo, &["reset", "--soft", hash])?;
+    }
+    Ok(())
+}
+
+pub fn git_add(repo: &str, file: &str) -> Result<(), String> {
+    run_git(repo, &["add", "--", file])?;
+    Ok(())
+}
+
+/// 取消暂存（保留工作区改动）
+pub fn git_unstage(repo: &str, file: &str) -> Result<(), String> {
+    run_git(repo, &["restore", "--staged", "--", file])?;
+    Ok(())
+}
+
+/// 撤销工作区改动；未跟踪文件直接删除（git clean）
+pub fn git_discard(repo: &str, file: &str, untracked: bool) -> Result<(), String> {
+    if untracked {
+        run_git(repo, &["clean", "-f", "--", file])?;
+    } else {
+        run_git(repo, &["checkout", "--", file])?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 文件系统操作：打开文件 / 在资源管理器中显示
+// ---------------------------------------------------------------------------
+
+/// 用系统默认程序打开文件（如文本编辑器）
+pub fn open_file(path: &str) -> Result<(), String> {
+    let mut cmd = Command::new("cmd");
+    no_console(&mut cmd);
+    cmd.args(["/c", "start", "", path]);
+    cmd.spawn()
+        .map_err(|e| format!("打开文件失败: {e}"))?;
+    Ok(())
+}
+
+/// 在资源管理器中打开并选中该文件
+pub fn open_in_folder(path: &str) -> Result<(), String> {
+    Command::new("explorer")
+        .arg(format!("/select,{}", path))
+        .spawn()
+        .map_err(|e| format!("打开所在目录失败: {e}"))?;
+    Ok(())
+}
+
+/// 在资源管理器中打开目录
+pub fn open_folder(path: &str) -> Result<(), String> {
+    Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map_err(|e| format!("打开目录失败: {e}"))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// package.json 扫描与 npm 运行（"启动" tab）
+// ---------------------------------------------------------------------------
+
+/// 递归扫描仓库下的 package.json（跳过依赖与构建目录，最深 6 层）
+pub fn scan_package_json(repo: &str) -> Result<Vec<PkgProject>, String> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PkgProject>) {
+        if depth > 6 {
+            return;
+        }
+        let pkg = dir.join("package.json");
+        if pkg.is_file() {
+            if let Ok(text) = fs::read_to_string(&pkg) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let mut scripts = Vec::new();
+                    if let Some(obj) = v.get("scripts").and_then(|x| x.as_object()) {
+                        for (name, cmd) in obj {
+                            if let Some(c) = cmd.as_str() {
+                                scripts.push(PkgScript {
+                                    name: name.clone(),
+                                    cmd: c.to_string(),
+                                });
+                            }
+                        }
+                    }
+                    if !scripts.is_empty() {
+                        out.push(PkgProject {
+                            dir: dir.to_string_lossy().to_string(),
+                            path: pkg.to_string_lossy().to_string(),
+                            scripts,
+                        });
+                    }
+                }
+            }
+            // 找到 package.json 后仍继续深入子目录，以覆盖 monorepo 子包
+        }
+        if let Ok(entries) = fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if matches!(
+                    name.as_str(),
+                    "node_modules" | "target" | "target_v2" | "dist" | ".git"
+                        | ".vscode" | ".idea" | "build" | "release" | "out"
+                ) {
+                    continue;
+                }
+                walk(&p, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(Path::new(repo), 0, &mut out);
+    Ok(out)
+}
+
+/// 定位 npm.cmd 所在目录（Node 安装目录 / npm 全局 bin）
+fn nodejs_dir() -> Option<PathBuf> {
+    for p in [
+        PathBuf::from(r"C:\Program Files\nodejs"),
+        PathBuf::from(r"C:\Program Files (x86)\nodejs"),
+    ] {
+        if p.join("npm.cmd").exists() || p.join("npm.exe").exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(la) = std::env::var("LOCALAPPDATA") {
+        let p = PathBuf::from(la).join(r"Programs\nodejs");
+        if p.join("npm.cmd").exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(ap) = std::env::var("APPDATA") {
+        let p = PathBuf::from(ap).join("npm");
+        if p.join("npm.cmd").exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 在 package.json 所在目录打开 CMD 并执行 npm run <script>（窗口保持打开）
+pub fn run_npm(dir: &str, script: &str) -> Result<(), String> {
+    let mut cmd = Command::new("cmd");
+    cmd.current_dir(dir).arg("/k").arg(format!("npm run {}", script));
+    if let Some(d) = nodejs_dir() {
+        if let Ok(path_var) = std::env::var("PATH") {
+            cmd.env("PATH", format!("{};{}", d.to_string_lossy(), path_var));
+        }
+    }
+    cmd.spawn()
+        .map_err(|e| format!("打开 CMD 执行 npm 失败: {e}"))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // 外部命令：在仓库目录打开 CMD 控制台
 // ---------------------------------------------------------------------------
 
@@ -578,12 +888,9 @@ pub fn open_cmd(repo: &str) -> Result<(), String> {
     cmd.current_dir(repo).arg("/k");
     // 若 git 不在 PATH（回退到了绝对路径），把 git 目录注入 cmd 的 PATH，
     // 这样在 cmd 里可以直接执行 git。
-    let exe = git_exe();
-    if exe != "git" {
-        if let Some(dir) = Path::new(&exe).parent() {
-            if let Ok(path_var) = std::env::var("PATH") {
-                cmd.env("PATH", format!("{};{}", dir.to_string_lossy(), path_var));
-            }
+    if let Some(dir) = git_exe_dir() {
+        if let Ok(path_var) = std::env::var("PATH") {
+            cmd.env("PATH", format!("{};{}", dir.to_string_lossy(), path_var));
         }
     }
     cmd.spawn()
@@ -591,29 +898,14 @@ pub fn open_cmd(repo: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// 扫描指定目录下的一级子目录中的 Git 仓库（用于批量添加）
-// ---------------------------------------------------------------------------
-
-pub fn scan_git_repos(dir: &str) -> Result<Vec<String>, String> {
-    let root = Path::new(dir);
-    if !root.is_dir() {
-        return Err("目录不存在或不可读".into());
+/// git 可执行文件所在目录（供终端等场景注入 PATH）；PATH 中的 git 返回 None
+pub fn git_exe_dir() -> Option<PathBuf> {
+    let exe = git_exe();
+    if exe == "git" {
+        None
+    } else {
+        Path::new(&exe).parent().map(|p| p.to_path_buf())
     }
-    let mut found: Vec<String> = Vec::new();
-    if root.join(".git").exists() {
-        found.push(root.to_string_lossy().to_string());
-    }
-    let entries =
-        fs::read_dir(root).map_err(|e| format!("无法读取目录: {e}"))?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() && p.join(".git").exists() {
-            found.push(p.to_string_lossy().to_string());
-        }
-    }
-    found.sort();
-    Ok(found)
 }
 
 #[cfg(test)]
@@ -727,5 +1019,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 扫描 package.json：能找到 scripts，且跳过 node_modules 等目录。
+    #[test]
+    fn scan_package_json_finds_scripts() {
+        let dir = std::env::temp_dir().join("gp_pkg_scan_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub/app")).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            r#"{"name":"root","scripts":{"dev":"vite","build":"tsc && vite build"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("sub/app/package.json"),
+            r#"{"name":"app","scripts":{"start":"node index.js"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("sub/app/node_modules/fake")).unwrap();
+        fs::write(
+            dir.join("sub/app/node_modules/fake/package.json"),
+            r#"{"name":"fake","scripts":{"x":"echo x"}}"#,
+        )
+        .unwrap();
+
+        let projects = scan_package_json(dir.to_str().unwrap()).unwrap();
+        assert!(
+            projects.len() == 2,
+            "应只找到 2 个 package.json（跳过 node_modules），实际 {}",
+            projects.len()
+        );
+        let root = projects
+            .iter()
+            .find(|p| p.dir.ends_with("gp_pkg_scan_test"))
+            .expect("应包含根目录 package.json");
+        assert_eq!(root.scripts.len(), 2);
+        assert!(
+            root.scripts.iter().any(|s| s.name == "dev"),
+            "scripts 应包含 dev（serde_json 按键排序，不能假设书写顺序）"
+        );
+        let app = projects
+            .iter()
+            .find(|p| p.dir.contains("sub\\app"))
+            .expect("应包含子目录 package.json");
+        assert_eq!(app.scripts[0].name, "start");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 分支列表：多提交仓库应至少能列出 main/feature 等本地分支。
+    #[test]
+    fn branches_list_on_test_repo() {
+        let repo = r"C:\Users\admin\AppData\Local\Temp\gp_test_repo2";
+        if !Path::new(repo).join(".git").exists() {
+            eprintln!("跳过：测试仓库不存在");
+            return;
+        }
+        let branches = git_branches(repo).unwrap_or_default();
+        assert!(
+            branches.iter().any(|b| b.current),
+            "应至少有一个当前分支，实际: {:?}",
+            branches
+        );
     }
 }
