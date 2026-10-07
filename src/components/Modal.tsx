@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { api, copyText } from "../api";
 
 export type ModalState =
   | {
@@ -27,6 +28,15 @@ export type ModalState =
       hint?: string;
       items: { id: string; label: string; hint?: string; current?: boolean }[];
       onSelect: (id: string) => void;
+    }
+  | {
+      kind: "about";
+      title: string;
+      appName: string;
+      version: string;
+      date: string;
+      features: string[];
+      links: { label: string; url: string }[];
     };
 
 interface Props {
@@ -72,7 +82,9 @@ export default function Modal({ modal, onClose }: Props) {
   return (
     <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
-        className={`modal ${modal.kind === "confirm" && modal.danger ? "modal-danger" : ""}`}
+        className={`modal ${modal.kind === "confirm" && modal.danger ? "modal-danger" : ""} ${
+          modal.kind === "about" ? "modal-about" : ""
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-title">{modal.title}</div>
@@ -173,6 +185,56 @@ export default function Modal({ modal, onClose }: Props) {
             <div className="modal-actions">
               <button className="btn small" onClick={close}>
                 取消
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal.kind === "about" && (
+          <>
+            <div className="about-head">
+              <div className="about-name">{modal.appName}</div>
+              <div className="about-meta">
+                <span className="about-version">版本 {modal.version}</span>
+                <span className="about-date">更新日期 {modal.date}</span>
+              </div>
+            </div>
+            <div className="about-section-title">主要功能</div>
+            <ul className="about-features">
+              {modal.features.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+            <div className="about-section-title">链接</div>
+            <div className="about-links">
+              {modal.links.map((l) => (
+                <div key={l.url} className="about-link-row">
+                  <span className="about-link-label">{l.label}</span>
+                  <span className="about-link-url" title={l.url}>
+                    {l.url}
+                  </span>
+                  <button
+                    className="btn small"
+                    onClick={() =>
+                      copyText(l.url).then((ok) => {
+                        if (!ok) api.openUrl(l.url);
+                      })
+                    }
+                  >
+                    复制
+                  </button>
+                  <button
+                    className="btn small"
+                    onClick={() => api.openUrl(l.url).catch(() => {})}
+                  >
+                    打开
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button className="btn small" onClick={close}>
+                关闭
               </button>
             </div>
           </>

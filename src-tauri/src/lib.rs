@@ -1,6 +1,9 @@
 mod git;
 mod terminal;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{Emitter, Manager};
+
 #[tauri::command]
 fn get_repos(app: tauri::AppHandle) -> Vec<git::RepoConfig> {
     git::get_repos(&app)
@@ -158,10 +161,67 @@ fn term_stop(app: tauri::AppHandle, id: String) -> Result<(), String> {
     terminal::term_stop(&app, &id)
 }
 
+/// 用系统默认浏览器打开链接（"关于"弹窗中的 git 地址 / 下载地址）
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("cmd");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，不弹控制台
+    }
+    cmd.arg("/c").arg("start").arg("").arg(&url);
+    cmd.spawn().map_err(|e| format!("打开链接失败: {e}"))?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // 系统托盘：关闭窗口后驻留后台，右键菜单可显示/退出
+            let show =
+                tauri::menu::MenuItem::with_id(app, "show", "显示 GitPilot", true, None::<&str>)?;
+            let quit = tauri::menu::MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
+            let _tray = tauri::tray::TrayIconBuilder::new()
+                .icon(app.default_window_icon().expect("窗口图标缺失").clone())
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    // 左键单击托盘图标：恢复窗口
+                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // 点关闭：不退出，最小化到系统托盘（首次提示一次）
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                static HINTED: AtomicBool = AtomicBool::new(false);
+                if !HINTED.swap(true, Ordering::Relaxed) {
+                    let _ = window.emit("tray-hint", ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_repos,
             add_repo,
@@ -192,7 +252,8 @@ pub fn run() {
             term_new,
             term_exec,
             term_echo,
-            term_stop
+            term_stop,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

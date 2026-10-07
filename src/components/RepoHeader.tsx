@@ -8,6 +8,7 @@ interface Props {
   onTabChange: (t: TabKey) => void;
   onRefresh: () => void;
   onOpenCmd: () => void;
+  onAbout: () => void;
   onSwitchBranch: () => void;
   onPull: () => void;
   onCommit: () => void;
@@ -22,6 +23,7 @@ export default function RepoHeader({
   onTabChange,
   onRefresh,
   onOpenCmd,
+  onAbout,
   onSwitchBranch,
   onPull,
   onCommit,
@@ -56,6 +58,9 @@ export default function RepoHeader({
           )}
         </div>
         <div className="header-btns">
+          <button className="btn small" onClick={onAbout} title="软件介绍、版本与链接">
+            ℹ 关于
+          </button>
           <button className="btn small" onClick={onOpenCmd} title="在仓库目录打开 CMD 控制台">
             ▸ 打开 CMD
           </button>

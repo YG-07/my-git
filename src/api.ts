@@ -56,6 +56,7 @@ export const api = {
     invoke<void>("term_exec", { id, command }),
   termEcho: (id: string, text: string) => invoke<void>("term_echo", { id, text }),
   termStop: (id: string) => invoke<void>("term_stop", { id }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
 };
 
 /** 仓库在磁盘上的完整路径（用于打开文件/目录） */

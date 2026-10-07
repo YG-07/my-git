@@ -156,6 +156,29 @@ export default function App() {
     };
   }, []);
 
+  // 首次点关闭后驻留托盘：收到提示事件时弹 toast
+  useEffect(() => {
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen("tray-hint", () => {
+          if (!mounted) return;
+          setToast("已最小化到系统托盘，右键托盘图标可退出");
+        }),
+      )
+      .then((f) => {
+        unlisten = f;
+      })
+      .catch(() => {
+        /* 静默 */
+      });
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, []);
+
   // 终端输出自动滚到底部
   const activeLines = terms.find((t) => t.id === activeTerm)?.lines ?? [];
   useEffect(() => {
@@ -661,6 +684,30 @@ export default function App() {
     if (repo) api.openCmd(repo.path).catch((e) => setError(String(e)));
   }, []);
 
+  // ---------- 关于弹窗 ----------
+
+  const openAbout = useCallback(() => {
+    ask({
+      kind: "about",
+      title: "软件介绍",
+      appName: "GitPilot",
+      version: "0.2.0",
+      date: "2026-10-07",
+      features: [
+        "多仓库管理：分组、拖拽排序、别名、右键快速操作",
+        "工作区改动预览：单栏/分栏 diff、逐文件暂存/撤销",
+        "提交记录：完整 hash、文件改动、回滚至此提交",
+        "内嵌多终端：git 拉取/推送、npm 启动命令独立 tab 执行",
+        "启动页：自动扫描 package.json 脚本一键运行",
+        "三主题（深色/浅色/护眼）与 Ctrl+/- 界面缩放",
+      ],
+      links: [
+        { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },
+        { label: "下载地址", url: "https://gitee.com/dusw/my-git/releases" },
+      ],
+    });
+  }, [ask]);
+
   // ---------- 当前仓库快捷操作（右上角按钮） ----------
 
   const actOnSelected = useCallback(
@@ -684,6 +731,7 @@ export default function App() {
           onReposChange={handleReposChange}
           onError={setError}
           onAddRepo={handleAddRepo}
+          onRefreshChanges={loadRepoChanges}
           onRepoAction={handleRepoAction}
           openMenu={openMenu}
           ask={ask}
@@ -710,6 +758,7 @@ export default function App() {
                 onTabChange={handleTabChange}
                 onRefresh={() => refresh(false)}
                 onOpenCmd={handleOpenCmd}
+                onAbout={openAbout}
                 onSwitchBranch={() => handleSwitchBranch(selected)}
                 onPull={() => actOnSelected("pull")}
                 onCommit={() => actOnSelected("commit")}

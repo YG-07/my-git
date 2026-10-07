@@ -17,6 +17,7 @@ interface Props {
   onReposChange: (repos: RepoConfig[]) => void;
   onError: (msg: string | null) => void;
   onAddRepo: () => void;
+  onRefreshChanges: () => void;
   onRepoAction: (action: RepoAction, repo: RepoConfig) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
   ask: (modal: ModalState) => void;
@@ -62,6 +63,7 @@ export default function Sidebar({
   onReposChange,
   onError,
   onAddRepo,
+  onRefreshChanges,
   onRepoAction,
   openMenu,
   ask,
@@ -370,9 +372,18 @@ export default function Sidebar({
     <div className="sidebar">
       <div className="sidebar-header">
         <span className="sidebar-title">仓库</span>
-        <button className="icon-btn" title="添加 Git 仓库" onClick={onAddRepo}>
-          ＋
-        </button>
+        <div className="sidebar-actions">
+          <button
+            className="icon-btn"
+            title="刷新所有仓库的更改数"
+            onClick={onRefreshChanges}
+          >
+            ⟳
+          </button>
+          <button className="icon-btn" title="添加 Git 仓库" onClick={onAddRepo}>
+            ＋
+          </button>
+        </div>
       </div>
 
       <div className="repo-list">
@@ -444,19 +455,19 @@ export default function Sidebar({
                           <div className="repo-name" title={`${repoDisplayName(r)}\n${r.path}`}>
                             {repoDisplayName(r)}
                           </div>
-                          {changes[r.path] > 0 && (
-                            <span
-                              className="repo-changes-badge"
-                              title={`${changes[r.path]} 个文件改动`}
-                            >
-                              {changes[r.path]}
-                            </span>
-                          )}
                         </div>
                         <div className="repo-path" title={r.path}>
                           {r.path}
                         </div>
                       </div>
+                      {changes[r.path] > 0 && (
+                        <span
+                          className="repo-changes-badge"
+                          title={`${changes[r.path]} 个文件改动`}
+                        >
+                          {changes[r.path]}
+                        </span>
+                      )}
                       <button
                         className="icon-btn repo-remove"
                         title="移除仓库（二次确认）"
@@ -488,7 +499,6 @@ export default function Sidebar({
             </button>
           ))}
         </div>
-        <div className="footer-note">右键仓库可进行 git 操作 · 按住拖动可排序/分组</div>
       </div>
     </div>
   );

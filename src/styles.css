@@ -279,13 +279,13 @@ body {
 
 .repo-changes-badge {
   flex-shrink: 0;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: #fff;
   border-radius: 8px;
   font-size: 0.714rem;
   padding: 0 5px;
-  line-height: 14px;
-  min-width: 16px;
+  line-height: 15px;
+  min-width: 17px;
   text-align: center;
   font-weight: 600;
 }
@@ -1050,6 +1050,87 @@ body.dragging * {
   padding: 16px;
 }
 
+/* 关于弹窗（更宽） */
+.modal-about {
+  width: 480px;
+}
+
+.about-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.about-name {
+  font-size: 1.143rem;
+  font-weight: 700;
+  color: var(--fg-bright);
+}
+
+.about-meta {
+  display: flex;
+  gap: 14px;
+  font-size: 0.786rem;
+  color: var(--fg-dim);
+}
+
+.about-version {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.about-section-title {
+  font-size: 0.786rem;
+  font-weight: 600;
+  color: var(--fg-dim);
+  margin-top: 12px;
+}
+
+.about-features {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.about-features li {
+  font-size: 0.857rem;
+  color: var(--fg);
+}
+
+.about-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.about-link-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.about-link-label {
+  font-size: 0.786rem;
+  color: var(--fg-dim);
+  flex-shrink: 0;
+}
+
+.about-link-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 0.786rem;
+  color: var(--accent);
+}
+
 .modal-danger {
   border-color: var(--danger);
 }
@@ -1352,15 +1433,19 @@ body.dragging * {
   text-overflow: ellipsis;
 }
 
-/* ============ 主题切换 ============ */
+/* ============ 主题切换（高度与右侧终端折叠头严格一致：34px） ============ */
 
 .sidebar-footer {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  padding: 0 10px;
+  height: 35px; /* 含 border-top；与右侧 term-panel(1px边框+34px头) 严格一致 */
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .theme-switch {
+  flex: 1;
   display: flex;
   gap: 2px;
 }
@@ -1371,9 +1456,11 @@ body.dragging * {
   border: 1px solid var(--border-light);
   color: var(--fg-dim);
   font-size: 0.786rem;
-  padding: 3px 0;
+  padding: 2px 0;
   border-radius: 3px;
   cursor: pointer;
+  line-height: 18px;
+  box-sizing: border-box;
 }
 
 .theme-btn:hover {
@@ -1384,11 +1471,6 @@ body.dragging * {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-}
-
-.footer-note {
-  font-size: 0.786rem;
-  color: var(--fg-dim2);
 }
 
 /* ============ 分组折叠 ============ */
@@ -1502,9 +1584,11 @@ body.dragging * {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 0 10px;
+  height: 34px;
   cursor: pointer;
   user-select: none;
+  box-sizing: border-box;
 }
 
 .term-head:hover {
