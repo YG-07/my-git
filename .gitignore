@@ -22,3 +22,6 @@ Thumbs.db
 
 # 本地临时
 *.local
+
+# 项目本地数据（记忆/配置等，不纳入版本控制）
+.workbuddy/
