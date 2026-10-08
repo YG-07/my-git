@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BranchInfo,
+  CommitBranches,
   CommitFile,
   CommitInfo,
   DiffResult,
   FileChange,
   FileContent,
   PkgProject,
+  RefHashes,
   RepoConfig,
   RepoStatus,
 } from "./types";
@@ -21,6 +23,8 @@ export const api = {
   repoChangesCount: (path: string) => invoke<number>("repo_changes_count", { path }),
   gitLog: (path: string, limit: number) =>
     invoke<CommitInfo[]>("git_log", { path, limit }),
+  gitLogAll: (path: string, limit: number) =>
+    invoke<CommitInfo[]>("git_log_all", { path, limit }),
   fileDiff: (path: string, file: string, staged: boolean) =>
     invoke<DiffResult>("file_diff", { path, file, staged }),
   fileContent: (path: string, file: string) =>
@@ -49,6 +53,13 @@ export const api = {
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   scanPackageJson: (path: string) =>
     invoke<PkgProject[]>("scan_package_json", { path }),
+  gitLogRefs: (path: string, refs: string[], limit: number) =>
+    invoke<CommitInfo[]>("git_log_refs", { path, refs, limit }),
+  gitRefHashes: (path: string, refs: string[], limit: number) =>
+    invoke<RefHashes[]>("git_ref_hashes", { path, refs, limit }),
+  gitCommitBranches: (path: string, hashes: string[]) =>
+    invoke<CommitBranches[]>("git_commit_branches", { path, hashes }),
+  repoUnpushedCount: (path: string) => invoke<number>("repo_unpushed_count", { path }),
   runNpm: (path: string, script: string) =>
     invoke<void>("run_npm", { path, script }),
   termNew: (path: string) => invoke<string>("term_new", { path }),
@@ -93,6 +104,14 @@ export function timeAgo(iso: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+/** 格式化为 "YYYY-MM-DD HH:mm:ss" */
+export function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 /** 复制文本到剪贴板（WebView2 支持；失败时回退到 execCommand） */

@@ -10,6 +10,10 @@ interface Props {
   repos: RepoConfig[];
   /** 每个仓库的工作区改动文件数（path -> count） */
   changes: Record<string, number>;
+  /** 每个仓库本地领先远程（未推送）的提交数（path -> count，仅 >0 显示） */
+  unpushed: Record<string, number>;
+  /** 侧栏宽度（px），由父级拖拽分割线控制 */
+  width?: number;
   selectedPath: string | null;
   theme: ThemeKey;
   onThemeChange: (t: ThemeKey) => void;
@@ -56,6 +60,8 @@ function groupLabel(g: string): string {
 export default function Sidebar({
   repos,
   changes,
+  unpushed,
+  width,
   selectedPath,
   theme,
   onThemeChange,
@@ -369,7 +375,7 @@ export default function Sidebar({
     dragging && dragSource?.kind === "repo" && dragSource.path === path;
 
   return (
-    <div className="sidebar">
+    <div className="sidebar" style={width ? { width } : undefined}>
       <div className="sidebar-header">
         <span className="sidebar-title">仓库</span>
         <div className="sidebar-actions">
@@ -463,9 +469,17 @@ export default function Sidebar({
                       {changes[r.path] > 0 && (
                         <span
                           className="repo-changes-badge"
-                          title={`${changes[r.path]} 个文件改动`}
+                          title={`更改数：${changes[r.path]} 个文件改动`}
                         >
                           {changes[r.path]}
+                        </span>
+                      )}
+                      {unpushed[r.path] > 0 && (
+                        <span
+                          className="repo-unpushed-badge"
+                          title={`未推送：本地领先远程 ${unpushed[r.path]} 个提交（已提交但未推送到远程）`}
+                        >
+                          {unpushed[r.path]}↑
                         </span>
                       )}
                       <button

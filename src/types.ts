@@ -57,6 +57,20 @@ export interface BranchInfo {
   remote: boolean;
 }
 
+/** 分支 → 最近提交 hash 集合（用于提交行按所属分支着色） */
+export interface RefHashes {
+  ref: string;
+  hashes: string[];
+}
+
+/** 提交所属分支（本地分支）列表 + 是否已推送，用于提交记录"分支标识"列 */
+export interface CommitBranches {
+  hash: string;
+  branches: string[];
+  /** 是否已推送到远程（可从任意远程分支可达） */
+  pushed: boolean;
+}
+
 export interface PkgScript {
   name: string;
   cmd: string;

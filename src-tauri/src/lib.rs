@@ -30,6 +30,42 @@ fn git_log(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
 }
 
 #[tauri::command]
+fn git_log_all(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
+    git::git_log_all(&path, limit)
+}
+
+#[tauri::command]
+fn git_log_refs(
+    path: String,
+    refs: Vec<String>,
+    limit: u32,
+) -> Result<Vec<git::CommitInfo>, String> {
+    git::git_log_refs(&path, &refs, limit)
+}
+
+#[tauri::command]
+fn git_ref_hashes(
+    path: String,
+    refs: Vec<String>,
+    limit: u32,
+) -> Result<Vec<git::RefHashes>, String> {
+    git::git_ref_hashes(&path, &refs, limit)
+}
+
+#[tauri::command]
+fn git_commit_branches(
+    path: String,
+    hashes: Vec<String>,
+) -> Result<Vec<git::CommitBranches>, String> {
+    git::git_commit_branches(&path, &hashes)
+}
+
+#[tauri::command]
+fn repo_unpushed_count(path: String) -> Result<u32, String> {
+    git::repo_unpushed_count(&path)
+}
+
+#[tauri::command]
 fn file_diff(path: String, file: String, staged: bool) -> Result<git::DiffResult, String> {
     git::file_diff(&path, &file, staged)
 }
@@ -237,6 +273,11 @@ pub fn run() {
             update_repos,
             repo_status,
             git_log,
+            git_log_all,
+            git_log_refs,
+            git_ref_hashes,
+            git_commit_branches,
+            repo_unpushed_count,
             file_diff,
             file_content,
             commit_files,

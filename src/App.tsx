@@ -40,12 +40,83 @@ const FONT_MIN = 12;
 const FONT_MAX = 20;
 const FONT_STEP = 1;
 
+/**
+ * 清理终端输出以便正确显示中文 / 去除乱码：
+ * 1. 去掉 ANSI 转义序列（如 gitee 打印的彩色横幅 `\x1b[01;33mGITEE.COM\x1b[0m`），
+ *    否则裸转义码会直接显示成乱码；
+ * 2. 把 git 的八进制转义路径（如 `\345\205\266`，即 UTF-8 字节的八进制写法）解码回中文。
+ *    原因：终端是管道而非 TTY，git 默认 core.quotepath=true，会把非 ASCII 路径转成八进制。
+ * 注意：仅对"反斜杠 + 三个八进制数字"做解码，避免误伤 Windows 路径里的普通反斜杠。
+ */
+function sanitizeTermText(text: string): string {
+  let s = text
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "") // CSI 序列（颜色/光标等）
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "") // OSC 序列
+    .replace(/\x1b[()][AB0]/g, "") // 字符集切换
+    .replace(/\x1b[=>]/g, "")
+    .replace(/\x1b/g, ""); // 兜底：残留裸 ESC
+
+  const bytes: number[] = [];
+  let i = 0;
+  while (i < s.length) {
+    let matched = false;
+    if (
+      s[i] === "\\" &&
+      i + 3 < s.length &&
+      s[i + 1] >= "0" && s[i + 1] <= "7" &&
+      s[i + 2] >= "0" && s[i + 2] <= "7" &&
+      s[i + 3] >= "0" && s[i + 3] <= "7"
+    ) {
+      const v = parseInt(s.slice(i + 1, i + 4), 8);
+      // 仅解码非 ASCII 字节（>= 0x80，八进制 >= 0200）。git 只对非 ASCII 路径字节做八进制转义，
+      // 这样可避免误伤 Windows 路径里"反斜杠 + 三位数字"（如 node_modules\123）这类正常输出。
+      if (v >= 128) {
+        bytes.push(v & 0xff);
+        i += 4;
+        matched = true;
+      }
+    }
+    if (!matched) {
+      const ch = s[i];
+      const code = ch.codePointAt(0) ?? 0;
+      if (code < 0x80) {
+        bytes.push(code);
+      } else {
+        for (const b of new TextEncoder().encode(ch)) bytes.push(b);
+      }
+      i++;
+    }
+  }
+  try {
+    return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+  } catch {
+    return s;
+  }
+}
+
 export default function App() {
   const [repos, setRepos] = useState<RepoConfig[]>([]);
   const [repoChanges, setRepoChanges] = useState<Record<string, number>>({});
+  // 每个仓库本地领先远程（未推送）的提交数
+  const [repoUnpushed, setRepoUnpushed] = useState<Record<string, number>>({});
+  // 侧栏宽度（拖拽分割线调整，localStorage 记住）
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem("gpSidebarWidth") ?? "272", 10);
+    return Number.isFinite(v) ? Math.min(480, Math.max(180, v)) : 272;
+  });
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
   const [selected, setSelected] = useState<RepoConfig | null>(null);
   const [status, setStatus] = useState<RepoStatus | null>(null);
   const [logs, setLogs] = useState<CommitInfo[]>([]);
+  // 提交记录分支筛选：null = 默认当前分支；切换 tab 保留，切换仓库重置
+  const [logRefs, setLogRefs] = useState<string[] | null>(null);
+  const logRefsRef = useRef<string[] | null>(null);
+  logRefsRef.current = logRefs;
+  // 提交记录单次拉取条数（"加载更多"递增）
+  const [logLimit, setLogLimit] = useState(100);
+  const logLimitRef = useRef(100);
+  logLimitRef.current = logLimit;
   const [tab, setTab] = useState<TabKey>("changes");
   const [view, setView] = useState<View>({ kind: "list" });
   const [error, setError] = useState<string | null>(null);
@@ -219,6 +290,26 @@ export default function App() {
     setRepoChanges(Object.fromEntries(entries));
   }, []);
 
+  // 侧栏每个仓库"本地领先远程"的提交数（仓库列表变化时刷新）
+  const loadRepoUnpushed = useCallback(async () => {
+    const rs = reposRef.current;
+    const entries = await Promise.all(
+      rs.map(async (r) => {
+        try {
+          return [r.path, await api.repoUnpushedCount(r.path)] as const;
+        } catch {
+          return [r.path, 0] as const;
+        }
+      }),
+    );
+    setRepoUnpushed(Object.fromEntries(entries));
+  }, []);
+
+  // 侧栏计数（更改数 + 未推送数）统一刷新入口
+  const refreshSidebarCounts = useCallback(async () => {
+    await Promise.all([loadRepoChanges(), loadRepoUnpushed()]);
+  }, [loadRepoChanges, loadRepoUnpushed]);
+
   // 改动数自动刷新：进入软件先刷一次；窗口聚焦时每 30 秒刷新，失焦（后台/托盘）暂停
   useEffect(() => {
     let mounted = true;
@@ -226,7 +317,7 @@ export default function App() {
     let unlisten: (() => void) | undefined;
 
     const refreshNow = () => {
-      if (mounted) loadRepoChanges();
+      if (mounted) refreshSidebarCounts();
     };
     const start = () => {
       if (timer !== undefined) return;
@@ -266,7 +357,7 @@ export default function App() {
       stop();
       unlisten?.();
     };
-  }, [loadRepoChanges]);
+  }, [refreshSidebarCounts]);
 
   const refresh = useCallback(
     async (silent = false) => {
@@ -281,10 +372,18 @@ export default function App() {
         setError(String(e));
       }
       try {
-        const l = await api.gitLog(repo.path, 100);
+        const refs = logRefsRef.current;
+        const limit = logLimitRef.current;
+        // null = 默认展示全部分支；[] = 仅当前分支；列表 = 指定分支
+        const l =
+          refs === null
+            ? await api.gitLogAll(repo.path, limit)
+            : refs.length > 0
+              ? await api.gitLogRefs(repo.path, refs, limit)
+              : await api.gitLog(repo.path, limit);
         setLogs(l);
       } catch {
-        // 无提交等场景不阻塞
+        // 无提交、筛选分支失效等场景不阻塞
       } finally {
         if (!silent) setBusy(false);
       }
@@ -292,8 +391,10 @@ export default function App() {
     [],
   );
 
-  // 选中仓库变化时加载（重置提交详情）
+  // 选中仓库变化时加载（重置提交详情与分支筛选）
   useEffect(() => {
+    setLogRefs(null);
+    setLogLimit(100);
     if (!selected) {
       setStatus(null);
       setLogs([]);
@@ -306,6 +407,17 @@ export default function App() {
     refresh(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath]);
+
+  // "加载更多"改变拉取条数时重新拉取（跳过首次挂载的重复刷新）
+  const logLimitFirst = useRef(true);
+  useEffect(() => {
+    if (logLimitFirst.current) {
+      logLimitFirst.current = false;
+      return;
+    }
+    if (selected) refresh(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logLimit]);
 
   // 定时轮询（窗口可见时每 5 秒刷新一次；上次请求未完成时跳过，防止堆积）
   const pollingRef = useRef(false);
@@ -775,6 +887,8 @@ export default function App() {
         <Sidebar
           repos={repos}
           changes={repoChanges}
+          unpushed={repoUnpushed}
+          width={sidebarWidth}
           selectedPath={selectedPath}
           theme={theme}
           onThemeChange={setTheme}
@@ -782,10 +896,35 @@ export default function App() {
           onReposChange={handleReposChange}
           onError={setError}
           onAddRepo={handleAddRepo}
-          onRefreshChanges={loadRepoChanges}
+          onRefreshChanges={refreshSidebarCounts}
           onRepoAction={handleRepoAction}
           openMenu={openMenu}
           ask={ask}
+        />
+        <div
+          className="splitter"
+          title="拖拽调整侧栏宽度"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            const startX = e.clientX;
+            const startW = sidebarWidthRef.current;
+            document.body.classList.add("col-resizing");
+            const onMove = (ev: MouseEvent) => {
+              const next = Math.min(
+                480,
+                Math.max(180, startW + (ev.clientX - startX)),
+              );
+              setSidebarWidth(next);
+            };
+            const onUp = () => {
+              document.body.classList.remove("col-resizing");
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+              localStorage.setItem("gpSidebarWidth", String(sidebarWidthRef.current));
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          }}
         />
         <div className="main">
           {!selected ? (
@@ -847,8 +986,13 @@ export default function App() {
                   <LogView
                     repoPath={selected.path}
                     logs={logs}
+                    logRefs={logRefs}
+                    onLogRefsChange={setLogRefs}
+                    currentBranch={status?.branch ?? ""}
                     selected={commitDetail}
                     filesLoading={filesLoading}
+                    logLimit={logLimit}
+                    onLoadMore={() => setLogLimit((l) => Math.min(1000, l + 100))}
                     onOpenCommit={openCommit}
                     onBackList={() => setCommitDetail(null)}
                     onOpenCommitDiff={handleOpenCommitDiff}
@@ -862,6 +1006,7 @@ export default function App() {
                     onRunScript={handleRunScript}
                     onError={setError}
                     openMenu={openMenu}
+                    ask={ask}
                   />
                 )}
               </div>
@@ -922,7 +1067,7 @@ export default function App() {
                         )}
                         {activeLines.map((l, i) => (
                           <div key={i} className={`term-line ${l.is_err ? "err" : ""}`}>
-                            {l.text}
+                            {sanitizeTermText(l.text)}
                           </div>
                         ))}
                         <div ref={termBottomRef} />

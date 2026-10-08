@@ -1,5 +1,6 @@
-import { api, copyText, fileAbsPath, timeAgo } from "../api";
-import type { CommitFile, CommitInfo } from "../types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, copyText, fileAbsPath } from "../api";
+import type { BranchInfo, CommitBranches, CommitFile, CommitInfo } from "../types";
 import type { MenuItem } from "./ContextMenu";
 
 export interface CommitDetail {
@@ -11,14 +12,125 @@ export interface CommitDetail {
 interface Props {
   repoPath: string;
   logs: CommitInfo[];
+  logRefs: string[] | null;
+  onLogRefsChange: (refs: string[] | null) => void;
+  currentBranch: string;
   selected: CommitDetail | null;
   filesLoading: boolean;
+  /** 当前已加载的提交条数上限（用于"加载更多"） */
+  logLimit: number;
+  /** 加载更多提交 */
+  onLoadMore: () => void;
   onOpenCommit: (c: CommitInfo) => void;
   onBackList: () => void;
   onOpenCommitDiff: (hash: string, file: string) => void;
   onResetCommit: (hash: string, message: string) => void;
   onError: (msg: string | null) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
+}
+
+// 分支颜色调色板（64 色）：
+// - 第 1 个 = 主题强调蓝（与右上角按钮一致），主分支专用；
+// - 绿色（未推送标识）为特殊色，不进调色板；
+// - 其余 63 色避开蓝(180~250)/绿(100~170)色相带，且相邻颜色在两个色相带间交替、
+//   带内按黄金角推进，保证相邻取色不会太相近。
+const HUE_BANDS: Array<[number, number]> = [
+  [0, 90], // 红 / 橙 / 黄
+  [258, 350], // 紫 / 洋红 / 粉
+];
+
+export const BRANCH_COLORS: string[] = [
+  "var(--accent)",
+  ...Array.from({ length: 63 }, (_, i) => {
+    const band = HUE_BANDS[i % 2];
+    const t = ((((i / 2) | 0) * 137.508) % 360) / 360;
+    const hue = Math.round(band[0] + t * (band[1] - band[0]));
+    const light = 50 + ((i % 4) >> 1) * 9; // 50 / 59 交替明度
+    const sat = 60 + ((i >> 2) % 2) * 12; // 60 / 72 交替饱和度
+    return `hsl(${hue}, ${sat}%, ${light}%)`;
+  }),
+];
+
+/** 是否为主分支（判断不出时一般取 master / main） */
+function isMain(name: string): boolean {
+  return name === "master" || name === "main";
+}
+
+/** 主分支排最前，其余按名称排序 */
+function mainFirst(a: string, b: string): number {
+  const am = isMain(a) ? 0 : 1;
+  const bm = isMain(b) ? 0 : 1;
+  if (am !== bm) return am - bm;
+  return a.localeCompare(b);
+}
+
+/** 分支标识：未推送提交的绿色圆点（特殊色）+ 按所属分支着色的圆圈 */
+function BranchDots({
+  branches,
+  pushed,
+  colorOf,
+}: {
+  branches: string[];
+  pushed: boolean;
+  colorOf: (name: string) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+  if (branches.length === 0 && pushed) {
+    return <span className="branch-dots-na" title="无本地分支">·</span>;
+  }
+  const shown = branches.slice(0, 4);
+  const extra = branches.length - shown.length;
+  return (
+    <span className="branch-dots" ref={ref}>
+      {!pushed && (
+        <span
+          className="branch-dot unpushed-dot"
+          style={{ background: "var(--unpushed)" }}
+          title="未推送到远程（仅本地）"
+        />
+      )}
+      {shown.map((b) => (
+        <span
+          key={b}
+          className="branch-dot"
+          style={{ background: colorOf(b) }}
+          title={b}
+        />
+      ))}
+      {extra > 0 && (
+        <span
+          className="branch-more"
+          title="点击查看全部分支"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen((v) => !v);
+          }}
+        >
+          +{extra}
+        </span>
+      )}
+      {open && (
+        <div className="branch-pop" onClick={(e) => e.stopPropagation()}>
+          <div className="branch-pop-title">所属分支（{branches.length}）</div>
+          {branches.map((b) => (
+            <div key={b} className="branch-pop-item">
+              <span className="branch-dot" style={{ background: colorOf(b) }} />
+              <span className="branch-pop-name">{b}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
 }
 
 function formatDate(iso: string): string {
@@ -49,8 +161,13 @@ const FILE_STATUS_TEXT: Record<string, string> = {
 export default function LogView({
   repoPath,
   logs,
+  logRefs,
+  onLogRefsChange,
+  currentBranch,
   selected,
   filesLoading,
+  logLimit,
+  onLoadMore,
   onOpenCommit,
   onBackList,
   onOpenCommitDiff,
@@ -58,6 +175,122 @@ export default function LogView({
   onError,
   openMenu,
 }: Props) {
+  const [branches, setBranches] = useState<BranchInfo[]>([]);
+  const [showRemote, setShowRemote] = useState(false);
+  const [dropOpen, setDropOpen] = useState(false);
+  // 每个提交所属分支 + 是否已推送，用于"分支标识"列
+  const [commitBranches, setCommitBranches] = useState<Record<string, CommitBranches>>({});
+  const dropRef = useRef<HTMLDivElement>(null);
+  // 反查请求的序号：切换仓库/提交集时丢弃陈旧结果，避免"全绿闪烁"
+  const cbToken = useRef(0);
+
+  // 分支列表（含远程，用于筛选项）
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .gitBranches(repoPath)
+      .then((b) => {
+        if (!cancelled) setBranches(b);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [repoPath]);
+
+  // 分支取色：每个项目按调色板顺序取色（主分支用第 1 个主题蓝，其余按列表顺序）
+  const { colorMap, orderMap } = useMemo(() => {
+    const colorMap: Record<string, string> = {};
+    const orderMap: Record<string, number> = {};
+    const mainName =
+      branches.find((b) => !b.remote && b.name === "master")?.name ??
+      branches.find((b) => !b.remote && b.name === "main")?.name;
+    let idx = 0;
+    if (mainName) {
+      colorMap[mainName] = BRANCH_COLORS[0];
+      orderMap[mainName] = 0;
+      idx = 1;
+    }
+    for (const b of branches) {
+      if (b.name in colorMap) continue;
+      colorMap[b.name] = BRANCH_COLORS[idx % BRANCH_COLORS.length];
+      orderMap[b.name] = idx;
+      idx++;
+    }
+    return { colorMap, orderMap };
+  }, [branches]);
+  const colorOf = (name: string) => colorMap[name] ?? "var(--fg-dim2)";
+
+  // 生效分支（图例用）：null = 全部分支；[] = 仅当前分支；列表 = 指定分支
+  const activeRefs = useMemo(() => {
+    if (logRefs === null) {
+      return branches.filter((b) => !b.remote).map((b) => b.name);
+    }
+    if (logRefs.length === 0) {
+      return currentBranch ? [currentBranch] : [];
+    }
+    return logRefs;
+  }, [logRefs, currentBranch, branches]);
+  // 仅当实际提交集合变化时才反查分支归属（避免 5s 轮询重复调用 git）
+  const logKey = useMemo(() => logs.map((l) => l.hash).join("|"), [logs]);
+
+  // 切换仓库时立即清空分支归属，避免切换瞬间旧仓库数据或"全绿占位"闪现
+  useEffect(() => {
+    setCommitBranches({});
+  }, [repoPath]);
+
+  // 反查每个提交所属分支（本地分支）与是否已推送，用于"分支标识"列
+  useEffect(() => {
+    if (!logKey) {
+      setCommitBranches({});
+      return;
+    }
+    // 用请求序号丢弃陈旧结果：切换仓库时本 effect 会先用旧 logs + 新 repoPath 触发一次，
+    // 后端对不在新仓库的 hash 返回 pushed=false，会导致所有圆圈短暂变绿；序号不匹配则丢弃。
+    const token = ++cbToken.current;
+    api
+      .gitCommitBranches(repoPath, logs.map((l) => l.hash))
+      .then((cb: CommitBranches[]) => {
+        if (token !== cbToken.current) return;
+        const map: Record<string, CommitBranches> = {};
+        for (const c of cb) map[c.hash] = c;
+        setCommitBranches(map);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoPath, logKey]);
+
+  // 点击下拉外部关闭
+  useEffect(() => {
+    if (!dropOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropRef.current && !dropRef.current.contains(e.target as Node)) {
+        setDropOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [dropOpen]);
+
+  const toggleRef = (name: string) => {
+    // null（全部分支）模式下，基础集合视为"全部可见分支"
+    const allVisible = visibleBranches.map((b) => b.name);
+    const cur = logRefs === null ? allVisible : logRefs ?? [];
+    const next = cur.includes(name)
+      ? cur.filter((x) => x !== name)
+      : [...cur, name];
+    if (next.length === 0) {
+      onLogRefsChange([]); // 清空 → 仅当前分支
+    } else if (
+      next.length === allVisible.length &&
+      allVisible.every((b) => next.includes(b))
+    ) {
+      onLogRefsChange(null); // 全部选中 → 全部分支
+    } else {
+      onLogRefsChange(next); // 部分选择
+    }
+  };
+
   const commitMenu = (e: React.MouseEvent, c: CommitInfo) => {
     const items: MenuItem[] = [
       { label: "复制 hash 值", onClick: () => copyText(c.hash).then((ok) => ok || onError("复制失败")) },
@@ -138,37 +371,168 @@ export default function LogView({
     );
   }
 
-  if (logs.length === 0) {
-    return <div className="center-hint">暂无提交记录</div>;
-  }
+  const visibleBranches = branches
+    .filter((b) => showRemote || !b.remote)
+    .sort((a, b) => mainFirst(a.name, b.name));
 
   return (
     <div className="log-view">
-      {logs.map((c) => (
-        <div
-          key={c.hash}
-          className="commit-item"
-          onClick={() => onOpenCommit(c)}
-          onContextMenu={(e) => commitMenu(e, c)}
-          title="点击查看改动 · 右键复制 hash / 回滚"
-        >
-          <div className="commit-item-main">
-            <span className="commit-dot" />
-            <div className="commit-item-body">
-              <div className="commit-msg" title={c.message}>
-                {c.message}
+      <div className="log-toolbar">
+        <div className="branch-select" ref={dropRef}>
+          <button
+            className="branch-select-btn"
+            onClick={() => setDropOpen((v) => !v)}
+            title="选择要显示的分支（可多选；全部取消则显示当前分支）"
+          >
+            分支：
+            {logRefs === null
+              ? "全部分支"
+              : logRefs.length > 0
+                ? `已选 ${logRefs.length} 个`
+                : "当前分支"}
+            <span className="branch-caret">▾</span>
+          </button>
+          {dropOpen && (
+            <div className="branch-drop">
+              <div className="branch-drop-actions">
+                <button
+                  className="btn tiny"
+                  onClick={() =>
+                    onLogRefsChange(visibleBranches.map((b) => b.name))
+                  }
+                >
+                  全选
+                </button>
+                <button
+                  className="btn tiny"
+                  onClick={() => onLogRefsChange(null)}
+                >
+                  清空
+                </button>
               </div>
-              <div className="commit-meta">
-                <span className="commit-hash" title={c.hash}>
-                  {c.short_hash}
-                </span>
-                <span>{c.author}</span>
-                <span>{timeAgo(c.date)}</span>
+              <label className="branch-drop-remote">
+                <input
+                  type="checkbox"
+                  checked={showRemote}
+                  onChange={(e) => setShowRemote(e.target.checked)}
+                />
+                显示远程分支
+              </label>
+              <div className="branch-drop-list">
+                {visibleBranches.map((b) => (
+                  <label key={b.name} className="branch-item" title={b.name}>
+                    <input
+                      type="checkbox"
+                      checked={
+                        logRefs === null
+                          ? true
+                          : logRefs.length === 0
+                            ? b.current
+                            : logRefs.includes(b.name)
+                      }
+                      onChange={() => toggleRef(b.name)}
+                    />
+                    <span
+                      className="legend-dot"
+                      style={{ background: colorOf(b.name) }}
+                    />
+                    <span className="branch-item-name">{b.name}</span>
+                    {isMain(b.name) && <span className="branch-main">主</span>}
+                    {b.current && <span className="branch-cur">当前</span>}
+                  </label>
+                ))}
+                {visibleBranches.length === 0 && (
+                  <div className="branch-drop-empty">无分支</div>
+                )}
               </div>
             </div>
-          </div>
+          )}
         </div>
-      ))}
+        <button
+          className="btn small"
+          title="重置为只显示当前分支"
+          onClick={() => onLogRefsChange(null)}
+        >
+          重置
+        </button>
+      </div>
+
+      <div className="log-legend">
+        {[...activeRefs].sort(mainFirst).map((name) => (
+          <span key={name} className="legend-item" title={name}>
+            <span
+              className="legend-dot"
+              style={{ background: colorOf(name) }}
+            />
+            {name}
+          </span>
+        ))}
+      </div>
+
+      {logs.length === 0 ? (
+        <div className="center-hint">暂无提交记录</div>
+      ) : (
+        <>
+          <div className="log-table-wrap">
+          <table className="log-table">
+            <thead>
+              <tr>
+                <th className="col-branches">分支标识</th>
+                <th className="col-desc">描述</th>
+                <th className="col-date">日期</th>
+                <th className="col-author">作者</th>
+                <th className="col-hash">提交</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((c) => (
+                <tr
+                  key={c.hash}
+                  onClick={() => onOpenCommit(c)}
+                  onContextMenu={(e) => commitMenu(e, c)}
+                  title="点击查看改动 · 右键复制 hash / 回滚"
+                >
+                  <td className="col-branches">
+                    <BranchDots
+                      branches={(() => {
+                        const info = commitBranches[c.hash];
+                        const bs = info?.branches ?? [];
+                        // 主分支圆圈排最前（按调色板分配顺序）
+                        return [...bs].sort(
+                          (a, b) =>
+                            (orderMap[a] ?? 9999) - (orderMap[b] ?? 9999),
+                        );
+                      })()}
+                      pushed={commitBranches[c.hash]?.pushed ?? true}
+                      colorOf={colorOf}
+                    />
+                  </td>
+                  <td className="col-desc">
+                    <span className="commit-msg" title={c.message}>
+                      {c.message}
+                    </span>
+                  </td>
+                  <td className="col-date">{formatDate(c.date)}</td>
+                  <td className="col-author">{c.author}</td>
+                  <td className="col-hash">
+                    <span className="commit-hash" title={c.hash}>
+                      {c.short_hash}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {logs.length >= logLimit && (
+          <div className="log-more-bar">
+            <button className="btn small" onClick={onLoadMore}>
+              加载更多（已显示 {logs.length} 条）
+            </button>
+          </div>
+        )}
+        </>
+      )}
     </div>
   );
 }

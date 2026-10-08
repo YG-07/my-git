@@ -19,6 +19,8 @@
   --yellow: #dcdcaa;
   --cyan: #4ec9b0;
   --blue: #569cd6;
+  --warn: #e8920c;
+  --unpushed: #3fb950;
   --mono: "Consolas", "JetBrains Mono", "Courier New", monospace;
   --add-bg: rgba(46, 160, 67, 0.15);
   --add-text: rgba(46, 160, 67, 0.35);
@@ -48,6 +50,8 @@ html[data-theme="light"] {
   --yellow: #8a6d1a;
   --cyan: #0e7a6b;
   --blue: #1a6fb5;
+  --warn: #c2750a;
+  --unpushed: #2da44e;
   --add-bg: rgba(46, 160, 67, 0.14);
   --add-text: rgba(30, 120, 50, 0.4);
   --remove-bg: rgba(215, 80, 70, 0.14);
@@ -76,6 +80,8 @@ html[data-theme="eye"] {
   --yellow: #7a6a1e;
   --cyan: #1f7a63;
   --blue: #2f5f9e;
+  --warn: #9a6a10;
+  --unpushed: #2e7d32;
   --add-bg: rgba(46, 125, 50, 0.13);
   --add-text: rgba(30, 100, 40, 0.4);
   --remove-bg: rgba(181, 69, 47, 0.13);
@@ -290,6 +296,20 @@ body {
   font-weight: 600;
 }
 
+/* 未推送数量徽标：仅 >0 显示，用绿色（与提交记录"未推送"圆点一致），提醒本地已提交但未推送远程 */
+.repo-unpushed-badge {
+  flex-shrink: 0;
+  background: var(--unpushed);
+  color: #fff;
+  border-radius: 8px;
+  font-size: 0.714rem;
+  padding: 0 5px;
+  line-height: 15px;
+  min-width: 17px;
+  text-align: center;
+  font-weight: 600;
+}
+
 .repo-name {
   font-size: 0.929rem;
   color: var(--fg-bright);
@@ -333,6 +353,29 @@ body {
   min-width: 0;
   background: var(--bg);
   position: relative;
+}
+
+/* 侧栏 / 主区域 拖拽分割线 */
+.splitter {
+  flex-shrink: 0;
+  width: 5px;
+  margin-left: -1px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.splitter:hover {
+  background: var(--accent);
+}
+
+body.col-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+body.col-resizing * {
+  cursor: col-resize !important;
 }
 
 /* 仓库头部 */
@@ -1354,6 +1397,7 @@ body.dragging * {
 }
 
 .start-toolbar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1361,6 +1405,7 @@ body.dragging * {
 }
 
 .start-pkg {
+  flex-shrink: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
@@ -1375,10 +1420,41 @@ body.dragging * {
   cursor: context-menu;
 }
 
+.start-pkg-head.collapsible {
+  cursor: pointer;
+}
+
+.start-pkg-head-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.collapse-caret {
+  flex-shrink: 0;
+  display: inline-block;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--fg-dim);
+  transition: transform 0.15s ease;
+}
+
+.collapse-caret.closed {
+  transform: rotate(-90deg);
+}
+
 .start-pkg-name {
   font-size: 0.929rem;
   font-weight: 600;
   color: var(--fg-bright);
+}
+
+.favs-title {
+  color: #f5b301;
+}
+
+.favs-module {
+  border-color: rgba(245, 179, 1, 0.45);
 }
 
 .start-pkg-path {
@@ -1398,12 +1474,66 @@ body.dragging * {
 .start-script {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 5px 12px;
 }
 
 .start-script:hover {
   background: var(--bg-hover);
+}
+
+.script-star {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 2px 4px;
+  color: var(--fg-dim2);
+  border-radius: 4px;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.script-star:hover {
+  background: var(--bg-hover);
+  color: #f5b301;
+}
+
+.script-star.on {
+  color: #f5b301;
+}
+
+.script-star.hist {
+  color: #f5b301;
+  animation: star-pop 0.2s ease;
+}
+
+@keyframes star-pop {
+  0% { transform: scale(0.7); }
+  100% { transform: scale(1); }
+}
+
+.start-script-dir {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--fg-dim2);
+  font-family: var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+.hist-badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 0.714rem;
+  color: #f5b301;
+  border: 1px solid rgba(245, 179, 1, 0.4);
+  border-radius: 3px;
+  padding: 1px 5px;
+  white-space: nowrap;
 }
 
 .start-script-run {
@@ -1774,3 +1904,314 @@ html[data-theme="eye"] .term-line.err {
 }
 
 
+
+/* ============ 提交记录：分支筛选 + 图例 + 表格 ============ */
+
+.log-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.log-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 4px;
+}
+
+.branch-select {
+  position: relative;
+}
+
+.branch-select-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 0.857rem;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.branch-select-btn:hover {
+  border-color: var(--accent);
+}
+
+.branch-caret {
+  font-size: 0.7rem;
+  color: var(--fg-dim);
+}
+
+.branch-drop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 260px;
+  max-height: 340px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  padding: 6px;
+}
+
+.branch-drop-actions {
+  display: flex;
+  gap: 6px;
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.branch-drop-remote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--fg-dim);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.branch-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 0.829rem;
+}
+
+.branch-item:hover {
+  background: var(--bg-hover);
+}
+
+.branch-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-cur {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.branch-main {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.branch-drop-empty {
+  padding: 8px;
+  color: var(--fg-dim2);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.log-legend {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 4px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.786rem;
+  font-family: var(--mono);
+  color: var(--fg-dim);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.log-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 12px;
+}
+
+.log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.857rem;
+  table-layout: fixed;
+}
+
+.log-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--fg-dim);
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+
+.log-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-table tbody tr {
+  cursor: pointer;
+}
+
+.log-table tbody tr:hover td {
+  background: var(--bg-hover);
+}
+
+.log-table .col-date {
+  width: 160px;
+  color: var(--fg-dim);
+}
+
+.log-table .col-author {
+  width: 120px;
+}
+
+.log-table .col-hash {
+  width: 90px;
+  font-family: var(--mono);
+}
+
+.log-dot {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+/* 提交记录"分支标识"列：小圆圈按所属分支着色 */
+.log-table .col-branches {
+  width: 74px;
+}
+
+.branch-dots {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.branch-dot {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* 无本地分支时的占位 */
+.branch-dots-na {
+  color: var(--fg-dim2);
+  font-size: 0.857rem;
+}
+
+.branch-more {
+  font-size: 0.714rem;
+  color: var(--fg-dim);
+  cursor: pointer;
+  padding: 0 2px;
+  border-radius: 4px;
+  line-height: 15px;
+}
+
+.branch-more:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+/* "加载更多" 分页条 */
+.log-more-bar {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  padding: 10px 12px 14px;
+}
+
+/* 点击 +N 弹出的全部分支浮层 */
+.branch-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 5px;
+  z-index: 50;
+  background: var(--bg-header);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-width: 150px;
+  max-height: 240px;
+  overflow-y: auto;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.branch-pop-title {
+  font-size: 0.714rem;
+  color: var(--fg-dim);
+  margin-bottom: 4px;
+}
+
+.branch-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.branch-pop-name {
+  font-size: 0.786rem;
+  color: var(--fg);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+.log-table td.col-desc .commit-msg {
+  display: inline;
+}

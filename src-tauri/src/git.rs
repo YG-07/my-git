@@ -6,6 +6,7 @@
 //! - `diff --name-status`（无 -z）：重命名为 `R100\t原路径\t新路径`（原路径在前）。
 
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -474,19 +475,34 @@ fn diff_stats(repo: &str) -> Result<(u64, u64), String> {
 // ---------------------------------------------------------------------------
 
 pub fn git_log(repo: &str, limit: u32) -> Result<Vec<CommitInfo>, String> {
-    let n = limit.clamp(1, 500).to_string();
-    let fmt = "--pretty=format:%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e";
-    let out = match run_git(repo, &["log", "-n", &n, fmt]) {
-        Ok(o) => o,
-        Err(e) => {
-            // 尚无提交的仓库
-            if e.contains("does not have any commits") {
-                return Ok(vec![]);
-            }
-            return Err(e);
-        }
-    };
-    let text = String::from_utf8_lossy(&out);
+    git_log_refs(repo, &[], limit)
+}
+
+/// 全部本地分支的提交并集（按日期排序），用于"分支标识"列默认展示所有分支。
+/// 取不到任何本地分支时退化为仅当前分支（HEAD）。
+pub fn git_log_all(repo: &str, limit: u32) -> Result<Vec<CommitInfo>, String> {
+    let out = run_git(repo, &["branch", "--format=%(refname:short)"])?;
+    let branches: Vec<String> = String::from_utf8_lossy(&out)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with('-'))
+        .collect();
+    if branches.is_empty() {
+        return git_log(repo, limit);
+    }
+    git_log_refs(repo, &branches, limit)
+}
+
+/// 分支 → 该分支上提交 hash 的映射（用于给提交行按所属分支着色）
+#[derive(Serialize, Clone)]
+pub struct RefHashes {
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    pub hashes: Vec<String>,
+}
+
+fn parse_log_output(out: &[u8]) -> Vec<CommitInfo> {
+    let text = String::from_utf8_lossy(out);
     let mut commits = Vec::new();
     for rec in text.split('\u{1e}') {
         // git 会在每条记录后追加换行（实测输出为 "记录\x1e\n记录\x1e\n"），
@@ -508,7 +524,138 @@ pub fn git_log(repo: &str, limit: u32) -> Result<Vec<CommitInfo>, String> {
             });
         }
     }
-    Ok(commits)
+    commits
+}
+
+/// 多分支提交记录：refs 为空 = 当前分支 HEAD；
+/// --date-order 保证父提交排在子提交之后（与 Git Graph 插件一致）。
+pub fn git_log_refs(repo: &str, refs: &[String], limit: u32) -> Result<Vec<CommitInfo>, String> {
+    let n = limit.clamp(1, 1000).to_string();
+    let fmt = "--pretty=format:%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e";
+    let mut args: Vec<String> = vec![
+        "log".to_string(),
+        "-n".to_string(),
+        n,
+        "--date-order".to_string(),
+        fmt.to_string(),
+    ];
+    for r in refs {
+        let r = r.trim();
+        if r.is_empty() {
+            continue;
+        }
+        // 防止把分支名当 git 参数执行（option 注入）
+        if r.starts_with('-') {
+            return Err(format!("非法分支名: {r}"));
+        }
+        args.push(r.to_string());
+    }
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let out = match run_git(repo, &arg_refs) {
+        Ok(o) => o,
+        Err(e) => {
+            // 尚无提交的仓库
+            if e.contains("does not have any commits") {
+                return Ok(vec![]);
+            }
+            return Err(e);
+        }
+    };
+    Ok(parse_log_output(&out))
+}
+
+/// 每个分支最近 limit 条提交的 hash 集合（着色用，不参与列表展示）
+pub fn git_ref_hashes(repo: &str, refs: &[String], limit: u32) -> Result<Vec<RefHashes>, String> {
+    let n = limit.clamp(1, 2000).to_string();
+    let mut result = Vec::new();
+    for r in refs {
+        let r = r.trim();
+        if r.is_empty() || r.starts_with('-') {
+            continue;
+        }
+        let out = run_git(repo, &["log", "-n", &n, "--pretty=format:%H", r])?;
+        let text = String::from_utf8_lossy(&out);
+        let hashes: Vec<String> = text
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        result.push(RefHashes {
+            ref_name: r.to_string(),
+            hashes,
+        });
+    }
+    Ok(result)
+}
+
+/// 每个提交所属的分支（本地分支）列表 + 是否已推送，用于提交记录表格的"分支标识"列。
+/// 一次性取所有本地/远程分支的近期提交（上限 cap），在 Rust 侧反查 hash → 分支。
+#[derive(Serialize, Clone)]
+pub struct CommitBranches {
+    pub hash: String,
+    pub branches: Vec<String>,
+    /// 是否已推送到远程（可从任意远程分支可达）
+    pub pushed: bool,
+}
+
+pub fn git_commit_branches(
+    repo: &str,
+    hashes: &[String],
+) -> Result<Vec<CommitBranches>, String> {
+    let cap = 300u32;
+    // 1. 所有本地分支
+    let out = run_git(repo, &["branch", "--format=%(refname:short)"])?;
+    let branches: Vec<String> = String::from_utf8_lossy(&out)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with('-'))
+        .collect();
+    // 2. 所有远程跟踪分支（跳过 origin/HEAD 这类符号引用）
+    let mut remote_refs: Vec<String> = Vec::new();
+    if let Ok(out) = run_git(repo, &["for-each-ref", "--format=%(refname:short)", "refs/remotes"]) {
+        for line in String::from_utf8_lossy(&out).lines() {
+            let l = line.trim();
+            if l.is_empty() || l.ends_with("HEAD") || l.starts_with('-') {
+                continue;
+            }
+            remote_refs.push(l.to_string());
+        }
+    }
+    // 3. 每个本地分支近期提交 → hash 所属分支
+    let mut hash_to_branches: HashMap<String, Vec<String>> = HashMap::new();
+    for b in &branches {
+        let out = match run_git(repo, &["rev-list", &format!("--max-count={cap}"), b]) {
+            Ok(o) => o,
+            Err(_) => continue, // 分支无法解析时跳过（如已不存在）
+        };
+        for line in String::from_utf8_lossy(&out).lines() {
+            let h = line.trim().to_string();
+            if h.is_empty() {
+                continue;
+            }
+            hash_to_branches.entry(h).or_default().push(b.clone());
+        }
+    }
+    // 4. 每个远程分支近期提交 → 已推送集合
+    let mut pushed_set: HashSet<String> = HashSet::new();
+    for r in &remote_refs {
+        if let Ok(out) = run_git(repo, &["rev-list", &format!("--max-count={cap}"), r]) {
+            for line in String::from_utf8_lossy(&out).lines() {
+                let h = line.trim();
+                if !h.is_empty() {
+                    pushed_set.insert(h.to_string());
+                }
+            }
+        }
+    }
+    // 5. 按传入顺序组装（只返回传入的 hash）
+    let mut result = Vec::with_capacity(hashes.len());
+    for h in hashes {
+        let branches = hash_to_branches.get(h).cloned().unwrap_or_default();
+        let pushed = pushed_set.contains(h);
+        result.push(CommitBranches { hash: h.clone(), branches, pushed });
+    }
+    Ok(result)
 }
 
 pub fn commit_files(repo: &str, hash: &str) -> Result<Vec<CommitFile>, String> {
@@ -641,6 +788,18 @@ pub fn repo_changes_count(repo: &str) -> Result<u32, String> {
     let out = run_git(repo, &["status", "--porcelain"])?;
     let text = String::from_utf8_lossy(&out);
     Ok(text.lines().filter(|l| !l.trim().is_empty()).count() as u32)
+}
+
+/// 本地领先上游（尚未推送）的提交数，用于侧栏徽标；
+/// 无上游跟踪或分离头指针时返回 0。
+pub fn repo_unpushed_count(repo: &str) -> Result<u32, String> {
+    match run_git(repo, &["rev-list", "--count", "@{upstream}..HEAD"]) {
+        Ok(out) => {
+            let s = String::from_utf8_lossy(&out).trim().to_string();
+            Ok(s.parse::<u32>().unwrap_or(0))
+        }
+        Err(_) => Ok(0), // 无上游 / 分离头指针 → 视为 0
+    }
 }
 
 pub fn git_pull(repo: &str) -> Result<(), String> {
