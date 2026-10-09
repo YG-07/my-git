@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, pickFolder, repoDisplayName } from "./api";
+import { api, pickFolder, repoDisplayName, repoName } from "./api";
 import type {
   CommitInfo,
   FileChange,
@@ -25,8 +25,8 @@ const TERM_MAX_LINES = 2000;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.1", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-07",
+  version: "0.2.2", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-09",
 };
 
 interface TermTab {
@@ -138,6 +138,13 @@ export default function App() {
   const [activeTerm, setActiveTerm] = useState<string | null>(null);
   const [termCmd, setTermCmd] = useState("");
   const termBottomRef = useRef<HTMLDivElement>(null);
+  // 终端右侧标签栏宽度（拖拽分割线调整，localStorage 全局记住）
+  const [termTabsWidth, setTermTabsWidth] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem("gpTermTabsWidth") ?? "118", 10);
+    return Number.isFinite(v) ? Math.min(320, Math.max(80, v)) : 118;
+  });
+  const termTabsWidthRef = useRef(termTabsWidth);
+  termTabsWidthRef.current = termTabsWidth;
   // 界面字号（Ctrl + / - 微调，阈值 12px ~ 20px，步进 1px）
   const [fontSize, setFontSize] = useState<number>(() => {
     const v = parseInt(localStorage.getItem("gpFontSize") ?? "14", 10);
@@ -496,11 +503,19 @@ export default function App() {
     });
   }, []);
 
-  /** 执行"内嵌 cmd 操作"：关闭同名 tab 后新开一个命名 tab 再执行（每次只保留一个） */
+  /** 执行"内嵌 cmd 操作"：关闭同名 tab 后新开一个命名 tab 再执行（每次只保留一个）。
+   *  title 追加文件夹名，使同一命令在不同文件夹下各自生成独立终端（避免误关/误并） */
   const termRunOp = useCallback(
-    async (repo: string, command: string, title: string, afterMs?: number) => {
-      closeTabsByTitle(title);
-      const id = await termNewTab(repo, title);
+    async (
+      repo: string,
+      command: string,
+      title: string,
+      afterMs?: number,
+      folder?: string,
+    ) => {
+      const fullTitle = `${title} · ${folder ?? repoName(repo)}`;
+      closeTabsByTitle(fullTitle);
+      const id = await termNewTab(repo, fullTitle);
       await api.termExec(id, command);
       if (afterMs) {
         await new Promise((r) => setTimeout(r, afterMs));
@@ -511,9 +526,10 @@ export default function App() {
 
   /** 在当前 tab 回显一行提示（同名 tab 也先关掉，再新建） */
   const termEchoOp = useCallback(
-    async (repo: string, title: string, text: string) => {
-      closeTabsByTitle(title);
-      const id = await termNewTab(repo, title);
+    async (repo: string, title: string, text: string, folder?: string) => {
+      const fullTitle = `${title} · ${folder ?? repoName(repo)}`;
+      closeTabsByTitle(fullTitle);
+      const id = await termNewTab(repo, fullTitle);
       await api.termEcho(id, text);
     },
     [termNewTab, closeTabsByTitle],
@@ -774,7 +790,7 @@ export default function App() {
           target.toLowerCase() === root.toLowerCase()
             ? `npm run ${script}`
             : `cd /d "${target}" && npm run ${script}`;
-        await termRunOp(repo.path, command, `npm run ${script}`);
+        await termRunOp(repo.path, command, `npm run ${script}`, undefined, repoName(dir));
         setToast(`已在终端执行：npm run ${script}`);
       } catch (e) {
         setError(String(e));
@@ -861,6 +877,13 @@ export default function App() {
         "内嵌多终端：git 拉取/推送、npm 启动命令独立 tab 执行",
         "启动页：自动扫描 package.json 脚本一键运行",
         "三主题（深色/浅色/护眼）与 Ctrl+/- 界面缩放",
+        "提交记录支持按分支筛选（默认当前分支、弹窗延迟生效、单元格不误跳）",
+        "侧栏分支标识只显示筛选生效分支，未同步数徽标更清晰",
+        "侧栏可拖拽分割线，自由调整仓库列表宽度",
+        "终端中文显示优化，修复乱码",
+        "同命令不同文件夹自动生成独立终端（按文件夹名区分）",
+        "终端标签栏可拖拽分割线，宽度全局记忆",
+        "托盘右键菜单稳定显示，护眼主题未同步数改灰",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },
@@ -1085,7 +1108,36 @@ export default function App() {
                         />
                       </div>
                     </div>
-                    <div className="term-tabs">
+                    <div
+                      className="splitter"
+                      title="拖拽调整终端标签栏宽度"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const startX = e.clientX;
+                        const startW = termTabsWidthRef.current;
+                        document.body.classList.add("col-resizing");
+                        const onMove = (ev: MouseEvent) => {
+                          // 标签栏在右侧，向左拖→变宽
+                          const next = Math.min(
+                            320,
+                            Math.max(80, startW + (startX - ev.clientX)),
+                          );
+                          setTermTabsWidth(next);
+                        };
+                        const onUp = () => {
+                          document.body.classList.remove("col-resizing");
+                          window.removeEventListener("mousemove", onMove);
+                          window.removeEventListener("mouseup", onUp);
+                          localStorage.setItem(
+                            "gpTermTabsWidth",
+                            String(termTabsWidthRef.current),
+                          );
+                        };
+                        window.addEventListener("mousemove", onMove);
+                        window.addEventListener("mouseup", onUp);
+                      }}
+                    />
+                    <div className="term-tabs" style={{ width: termTabsWidth }}>
                       {terms.length === 0 && <div className="term-tabs-empty">无会话</div>}
                       {terms.map((t) => (
                         <div

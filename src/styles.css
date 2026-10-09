@@ -1098,9 +1098,12 @@ body.dragging * {
   padding: 16px;
 }
 
-/* 关于弹窗（更宽） */
+/* 关于弹窗（更宽、高度固定，主要功能区可滚动） */
 .modal-about {
   width: 480px;
+  height: 560px;
+  display: flex;
+  flex-direction: column;
 }
 
 .about-head {
@@ -1109,6 +1112,7 @@ body.dragging * {
   gap: 4px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .about-name {
@@ -1134,6 +1138,7 @@ body.dragging * {
   font-weight: 600;
   color: var(--fg-dim);
   margin-top: 12px;
+  flex-shrink: 0;
 }
 
 .about-features {
@@ -1142,11 +1147,15 @@ body.dragging * {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .about-features li {
   font-size: 0.857rem;
   color: var(--fg);
+  line-height: 1.5;
 }
 
 .about-links {
@@ -1154,6 +1163,7 @@ body.dragging * {
   flex-direction: column;
   gap: 6px;
   margin-top: 4px;
+  flex-shrink: 0;
 }
 
 .about-link-row {
@@ -1233,6 +1243,7 @@ body.dragging * {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+  flex-shrink: 0;
 }
 
 .modal-list {
