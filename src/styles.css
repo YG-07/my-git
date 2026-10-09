@@ -310,6 +310,11 @@ body {
   font-weight: 600;
 }
 
+/* 护眼主题下未同步数用灰色（避免与护眼绿背景混同） */
+html[data-theme="eye"] .repo-unpushed-badge {
+  background: #6b6b6b;
+}
+
 .repo-name {
   font-size: 0.929rem;
   color: var(--fg-bright);

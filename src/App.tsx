@@ -374,13 +374,11 @@ export default function App() {
       try {
         const refs = logRefsRef.current;
         const limit = logLimitRef.current;
-        // null = 默认展示全部分支；[] = 仅当前分支；列表 = 指定分支
+        // null / [] = 仅显示当前分支；列表 = 指定分支
         const l =
-          refs === null
-            ? await api.gitLogAll(repo.path, limit)
-            : refs.length > 0
-              ? await api.gitLogRefs(repo.path, refs, limit)
-              : await api.gitLog(repo.path, limit);
+          refs && refs.length > 0
+            ? await api.gitLogRefs(repo.path, refs, limit)
+            : await api.gitLog(repo.path, limit);
         setLogs(l);
       } catch {
         // 无提交、筛选分支失效等场景不阻塞
@@ -998,6 +996,7 @@ export default function App() {
                     onOpenCommitDiff={handleOpenCommitDiff}
                     onResetCommit={handleResetCommit}
                     onError={setError}
+                    onToast={setToast}
                     openMenu={openMenu}
                   />
                 ) : (

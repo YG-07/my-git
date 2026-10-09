@@ -381,7 +381,7 @@ export default function Sidebar({
         <div className="sidebar-actions">
           <button
             className="icon-btn"
-            title="刷新所有仓库的更改数"
+            title="刷新仓库状态"
             onClick={onRefreshChanges}
           >
             ⟳

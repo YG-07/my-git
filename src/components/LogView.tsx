@@ -26,6 +26,7 @@ interface Props {
   onOpenCommitDiff: (hash: string, file: string) => void;
   onResetCommit: (hash: string, message: string) => void;
   onError: (msg: string | null) => void;
+  onToast: (msg: string) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
 }
 
@@ -85,12 +86,25 @@ function BranchDots({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
   if (branches.length === 0 && pushed) {
-    return <span className="branch-dots-na" title="无本地分支">·</span>;
+    return (
+      <span
+        className="branch-dots-na"
+        title="无本地分支"
+        onClick={(e) => e.stopPropagation()}
+      >
+        ·
+      </span>
+    );
   }
   const shown = branches.slice(0, 4);
   const extra = branches.length - shown.length;
   return (
-    <span className="branch-dots" ref={ref}>
+    <span
+      className="branch-dots"
+      ref={ref}
+      title={branches.length ? branches.join("、") : "无分支"}
+      onClick={(e) => e.stopPropagation()}
+    >
       {!pushed && (
         <span
           className="branch-dot unpushed-dot"
@@ -158,6 +172,16 @@ const FILE_STATUS_TEXT: Record<string, string> = {
   U: "未合并",
 };
 
+/**
+ * 文本列的点击处理：仅当"用户正在选中/复制文本"时阻止冒泡（不跳转详情），
+ * 否则放行给整行点击以跳转提交详情。这样描述/日期/作者列在复制文本时不会误跳转，
+ * 而直接单击仍会跳转。
+ */
+function stopIfTextSelected(e: React.MouseEvent) {
+  const sel = window.getSelection()?.toString() ?? "";
+  if (sel.length > 0) e.stopPropagation();
+}
+
 export default function LogView({
   repoPath,
   logs,
@@ -173,6 +197,7 @@ export default function LogView({
   onOpenCommitDiff,
   onResetCommit,
   onError,
+  onToast,
   openMenu,
 }: Props) {
   const [branches, setBranches] = useState<BranchInfo[]>([]);
@@ -183,6 +208,30 @@ export default function LogView({
   const dropRef = useRef<HTMLDivElement>(null);
   // 反查请求的序号：切换仓库/提交集时丢弃陈旧结果，避免"全绿闪烁"
   const cbToken = useRef(0);
+  // 分支筛选弹窗内的暂存选择：勾选/取消/全选/清空只在关闭弹窗时才生效
+  const [draftRefs, setDraftRefs] = useState<string[]>([]);
+  // 用 ref 保存最新暂存值，避免外部点击关闭时拿到陈旧的闭包
+  const draftRefsRef = useRef<string[]>([]);
+  const setDraft = (next: string[]) => {
+    draftRefsRef.current = next;
+    setDraftRefs(next);
+  };
+
+  /** 关闭筛选弹窗：把暂存的选择应用到实际筛选（空 = 当前分支） */
+  const closeDrop = () => {
+    const d = draftRefsRef.current;
+    onLogRefsChange(d.length > 0 ? d : null);
+    setDraft([]);
+    setDropOpen(false);
+  };
+
+  /** 点击哈希列：复制完整哈希值（不跳转详情） */
+  const handleCopyHash = (c: CommitInfo) => {
+    copyText(c.hash).then((ok) => {
+      if (ok) onToast("已复制完整哈希值");
+      else onError("复制失败");
+    });
+  };
 
   // 分支列表（含远程，用于筛选项）
   useEffect(() => {
@@ -221,16 +270,13 @@ export default function LogView({
   }, [branches]);
   const colorOf = (name: string) => colorMap[name] ?? "var(--fg-dim2)";
 
-  // 生效分支（图例用）：null = 全部分支；[] = 仅当前分支；列表 = 指定分支
+  // 生效分支（图例用）：空（null/[]）= 当前分支；列表 = 指定分支
   const activeRefs = useMemo(() => {
-    if (logRefs === null) {
-      return branches.filter((b) => !b.remote).map((b) => b.name);
-    }
-    if (logRefs.length === 0) {
-      return currentBranch ? [currentBranch] : [];
-    }
-    return logRefs;
-  }, [logRefs, currentBranch, branches]);
+    if (logRefs && logRefs.length > 0) return logRefs;
+    return currentBranch ? [currentBranch] : [];
+  }, [logRefs, currentBranch]);
+  // 生效分支集合：用于"分支标识"列只显示筛选生效分支的圆圈（避免筛选当前分支时还显示其它分支）
+  const activeRefsSet = useMemo(() => new Set(activeRefs), [activeRefs]);
   // 仅当实际提交集合变化时才反查分支归属（避免 5s 轮询重复调用 git）
   const logKey = useMemo(() => logs.map((l) => l.hash).join("|"), [logs]);
 
@@ -260,12 +306,12 @@ export default function LogView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoPath, logKey]);
 
-  // 点击下拉外部关闭
+  // 点击下拉外部关闭：提交暂存的选择（空 = 当前分支）
   useEffect(() => {
     if (!dropOpen) return;
     const onDown = (e: MouseEvent) => {
       if (dropRef.current && !dropRef.current.contains(e.target as Node)) {
-        setDropOpen(false);
+        closeDrop();
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -273,22 +319,12 @@ export default function LogView({
   }, [dropOpen]);
 
   const toggleRef = (name: string) => {
-    // null（全部分支）模式下，基础集合视为"全部可见分支"
-    const allVisible = visibleBranches.map((b) => b.name);
-    const cur = logRefs === null ? allVisible : logRefs ?? [];
+    // 仅在暂存草稿上切换，关闭弹窗时才真正生效
+    const cur = draftRefsRef.current;
     const next = cur.includes(name)
       ? cur.filter((x) => x !== name)
       : [...cur, name];
-    if (next.length === 0) {
-      onLogRefsChange([]); // 清空 → 仅当前分支
-    } else if (
-      next.length === allVisible.length &&
-      allVisible.every((b) => next.includes(b))
-    ) {
-      onLogRefsChange(null); // 全部选中 → 全部分支
-    } else {
-      onLogRefsChange(next); // 部分选择
-    }
+    setDraft(next);
   };
 
   const commitMenu = (e: React.MouseEvent, c: CommitInfo) => {
@@ -381,15 +417,20 @@ export default function LogView({
         <div className="branch-select" ref={dropRef}>
           <button
             className="branch-select-btn"
-            onClick={() => setDropOpen((v) => !v)}
+            onClick={() => {
+              if (dropOpen) {
+                closeDrop();
+              } else {
+                setDraft(logRefs ?? []);
+                setDropOpen(true);
+              }
+            }}
             title="选择要显示的分支（可多选；全部取消则显示当前分支）"
           >
             分支：
-            {logRefs === null
-              ? "全部分支"
-              : logRefs.length > 0
-                ? `已选 ${logRefs.length} 个`
-                : "当前分支"}
+            {logRefs === null || logRefs.length === 0
+              ? "当前分支"
+              : `已选 ${logRefs.length} 个`}
             <span className="branch-caret">▾</span>
           </button>
           {dropOpen && (
@@ -397,16 +438,11 @@ export default function LogView({
               <div className="branch-drop-actions">
                 <button
                   className="btn tiny"
-                  onClick={() =>
-                    onLogRefsChange(visibleBranches.map((b) => b.name))
-                  }
+                  onClick={() => setDraft(visibleBranches.map((b) => b.name))}
                 >
                   全选
                 </button>
-                <button
-                  className="btn tiny"
-                  onClick={() => onLogRefsChange(null)}
-                >
+                <button className="btn tiny" onClick={() => setDraft([])}>
                   清空
                 </button>
               </div>
@@ -423,13 +459,7 @@ export default function LogView({
                   <label key={b.name} className="branch-item" title={b.name}>
                     <input
                       type="checkbox"
-                      checked={
-                        logRefs === null
-                          ? true
-                          : logRefs.length === 0
-                            ? b.current
-                            : logRefs.includes(b.name)
-                      }
+                      checked={draftRefs.includes(b.name)}
                       onChange={() => toggleRef(b.name)}
                     />
                     <span
@@ -492,11 +522,16 @@ export default function LogView({
                   onContextMenu={(e) => commitMenu(e, c)}
                   title="点击查看改动 · 右键复制 hash / 回滚"
                 >
-                  <td className="col-branches">
+                  <td className="col-branches" onClick={(e) => e.stopPropagation()}>
                     <BranchDots
                       branches={(() => {
                         const info = commitBranches[c.hash];
-                        const bs = info?.branches ?? [];
+                        const all = info?.branches ?? [];
+                        // 只保留当前筛选生效分支的圆圈：筛选"当前分支"时不再出现其它分支
+                        const bs =
+                          activeRefsSet.size > 0
+                            ? all.filter((b) => activeRefsSet.has(b))
+                            : all;
                         // 主分支圆圈排最前（按调色板分配顺序）
                         return [...bs].sort(
                           (a, b) =>
@@ -507,17 +542,26 @@ export default function LogView({
                       colorOf={colorOf}
                     />
                   </td>
-                  <td className="col-desc">
+                  <td className="col-desc" onClick={stopIfTextSelected}>
                     <span className="commit-msg" title={c.message}>
                       {c.message}
                     </span>
                   </td>
-                  <td className="col-date">{formatDate(c.date)}</td>
-                  <td className="col-author">{c.author}</td>
-                  <td className="col-hash">
-                    <span className="commit-hash" title={c.hash}>
-                      {c.short_hash}
-                    </span>
+                  <td className="col-date" onClick={stopIfTextSelected}>
+                    {formatDate(c.date)}
+                  </td>
+                  <td className="col-author" onClick={stopIfTextSelected}>
+                    {c.author}
+                  </td>
+                  <td
+                    className="col-hash"
+                    title="点击复制完整哈希值"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCopyHash(c);
+                    }}
+                  >
+                    <span className="commit-hash">{c.short_hash}</span>
                   </td>
                 </tr>
               ))}

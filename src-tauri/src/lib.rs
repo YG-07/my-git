@@ -244,8 +244,12 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    // 左键单击托盘图标：恢复窗口
-                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                    // 仅左键单击托盘图标恢复窗口；右键交给系统托盘菜单（不抢占焦点，否则菜单一闪而过）
+                    if let tauri::tray::TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Left,
+                        ..
+                    } = event
+                    {
                         if let Some(w) = tray.app_handle().get_webview_window("main") {
                             let _ = w.show();
                             let _ = w.set_focus();
