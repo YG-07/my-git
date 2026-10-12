@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, memo } from "react";
 import { api, copyText } from "../api";
 import type { PkgProject, PkgScript } from "../types";
 import type { MenuItem } from "./ContextMenu";
@@ -52,7 +52,7 @@ function saveFavs(repo: string, favs: FavEntry[]) {
   }
 }
 
-export default function StartTab({ repoPath, onRunScript, onError, openMenu, ask }: Props) {
+function StartTab({ repoPath, onRunScript, onError, openMenu, ask }: Props) {
   const [projects, setProjects] = useState<PkgProject[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [favs, setFavs] = useState<FavEntry[]>(() => loadFavs(repoPath));
@@ -273,3 +273,5 @@ export default function StartTab({ repoPath, onRunScript, onError, openMenu, ask
     </div>
   );
 }
+
+export default memo(StartTab);

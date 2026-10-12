@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, memo } from "react";
 import { api } from "../api";
 import { parseDiff, type DiffLine, type ParsedDiff } from "../diffParser";
 import type { RepoStatus, View } from "../types";
@@ -127,7 +127,7 @@ function InlineTable({ lines }: { lines: DiffLine[] }) {
   );
 }
 
-export default function DiffView({
+function DiffView({
   repoPath,
   view,
   status,
@@ -294,3 +294,5 @@ export default function DiffView({
     </div>
   );
 }
+
+export default memo(DiffView);

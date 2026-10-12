@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, memo } from "react";
 import { api, copyText, fileAbsPath } from "../api";
 import type { BranchInfo, CommitBranches, CommitFile, CommitInfo } from "../types";
 import type { MenuItem } from "./ContextMenu";
@@ -182,7 +182,7 @@ function stopIfTextSelected(e: React.MouseEvent) {
   if (sel.length > 0) e.stopPropagation();
 }
 
-export default function LogView({
+function LogView({
   repoPath,
   logs,
   logRefs,
@@ -580,3 +580,5 @@ export default function LogView({
     </div>
   );
 }
+
+export default memo(LogView);

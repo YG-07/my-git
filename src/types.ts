@@ -87,6 +87,8 @@ export interface TermLine {
   id: string;
   text: string;
   is_err: boolean;
+  /** 自增序号，用作渲染时稳定的 React key（避免整列重渲染） */
+  seq?: number;
 }
 
 export type ThemeKey = "dark" | "light" | "eye";

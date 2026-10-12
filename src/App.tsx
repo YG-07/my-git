@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { api, pickFolder, repoDisplayName, repoName } from "./api";
 import type {
   CommitInfo,
@@ -96,6 +96,17 @@ function sanitizeTermText(text: string): string {
   }
 }
 
+/** 终端单行（memo：key 稳定时不会因父组件重渲染而重渲染整列 2000 行） */
+const TermLineView = memo(function TermLineView({
+  text,
+  isErr,
+}: {
+  text: string;
+  isErr: boolean;
+}) {
+  return <div className={`term-line ${isErr ? "err" : ""}`}>{text}</div>;
+});
+
 export default function App() {
   const [repos, setRepos] = useState<RepoConfig[]>([]);
   const [repoChanges, setRepoChanges] = useState<Record<string, number>>({});
@@ -171,6 +182,11 @@ export default function App() {
   const reposRef = useRef(repos);
   reposRef.current = repos;
 
+  // 终端输出合并缓冲相关（避免高频输出逐条触发 setState 拖垮主线程）
+  const termBufRef = useRef<Record<string, TermLine[]>>({});
+  const termFlushRef = useRef<number | null>(null);
+  const termSeqRef = useRef(0);
+
   // 主题应用到 <html data-theme>
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -222,23 +238,40 @@ export default function App() {
   }, []);
 
   // 监听终端输出事件（按会话 id 分发）
+  // 高频输出（如 npm run dev）若每条都 setState 会每秒触发上百次整树重渲染，拖垮主线程（连拖拽窗口都卡）。
+  // 这里先把每一行攒进缓冲区并只清洗一次，再用 ~30ms 节流统一刷一次 state。
   useEffect(() => {
     let mounted = true;
     let unlisten: (() => void) | undefined;
+    const flush = () => {
+      termFlushRef.current = null;
+      const buf = termBufRef.current;
+      termBufRef.current = {};
+      const has = Object.keys(buf).length > 0;
+      if (!has) return;
+      setTerms((prev) =>
+        prev.map((t) => {
+          const add = buf[t.id];
+          if (!add || add.length === 0) return t;
+          return { ...t, lines: [...t.lines, ...add].slice(-TERM_MAX_LINES) };
+        }),
+      );
+    };
+    const schedule = () => {
+      if (termFlushRef.current != null) return;
+      termFlushRef.current = window.setTimeout(flush, 30);
+    };
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen<TermLine>("term-output", (e) => {
           if (!mounted) return;
-          setTerms((prev) =>
-            prev.map((t) =>
-              t.id === e.payload.id
-                ? {
-                    ...t,
-                    lines: [...t.lines, e.payload].slice(-TERM_MAX_LINES),
-                  }
-                : t,
-            ),
-          );
+          const line: TermLine = {
+            ...e.payload,
+            text: sanitizeTermText(e.payload.text),
+            seq: termSeqRef.current++,
+          };
+          (termBufRef.current[e.payload.id] ??= []).push(line);
+          schedule();
         }),
       )
       .then((f) => {
@@ -250,6 +283,10 @@ export default function App() {
     return () => {
       mounted = false;
       unlisten?.();
+      if (termFlushRef.current != null) {
+        clearTimeout(termFlushRef.current);
+        termFlushRef.current = null;
+      }
     };
   }, []);
 
@@ -584,17 +621,6 @@ export default function App() {
     }
   }, [termCmd, termNewTab]);
 
-  /** 重新运行某终端最近一次执行的命令（清空输出后重跑） */
-  const termRestart = useCallback((id: string) => {
-    const t = termsRef.current.find((x) => x.id === id);
-    if (!t || !t.lastCmd) {
-      setToast("暂无可重跑的命令");
-      return;
-    }
-    setTerms((prev) => prev.map((x) => (x.id === id ? { ...x, lines: [] } : x)));
-    api.termExec(id, t.lastCmd).catch((e) => setError(String(e)));
-  }, []);
-
   const termCloseTab = useCallback((id: string) => {
     api.termStop(id).catch(() => {});
     setTerms((prev) => {
@@ -614,6 +640,35 @@ export default function App() {
     setActiveTerm(null);
     setTermVisible(false);
   }, []);
+
+  /** 重新运行某终端最近一次执行的命令：关掉旧会话（连同其进程树，避免 npm/node 残留），
+   *  再开同名新会话重跑，确保即使上一条命令（如 npm run dev）仍在运行也能可靠重新执行。无命令时给出提示。 */
+  const termRestart = useCallback(
+    (id: string) => {
+      const t = termsRef.current.find((x) => x.id === id);
+      if (!t || !t.lastCmd) {
+        setToast("该终端还没有可重跑的命令，请先运行一条命令");
+        return;
+      }
+      const cmd = t.lastCmd;
+      const { repo, title } = t;
+      delete termBufRef.current[id];
+      termCloseTab(id);
+      termNewTab(repo, title)
+        .then((newId) => {
+          delete termBufRef.current[newId];
+          return api
+            .termExec(newId, cmd)
+            .then(() =>
+              setTerms((prev) =>
+                prev.map((x) => (x.id === newId ? { ...x, lastCmd: cmd } : x)),
+              ),
+            );
+        })
+        .catch((e) => setToast(`重跑失败：${String(e)}`));
+    },
+    [termCloseTab, termNewTab],
+  );
 
   // ---------- 提交记录详情 ----------
 
@@ -982,6 +1037,17 @@ export default function App() {
     [handleRepoAction],
   );
 
+  // 以下回调用于稳定传给 memo 化的内容组件，避免终端高频刷新时级联重渲染
+  const onDiffBack = useCallback(() => setView({ kind: "list" }), [setView]);
+  const onDiffModeChange = useCallback(
+    (mode: "worktree" | "staged") => setView({ ...view, mode } as View),
+    [view, setView],
+  );
+  const onLogLoadMore = useCallback(
+    () => setLogLimit((l) => Math.min(1000, l + 100)),
+    [setLogLimit],
+  );
+
   return (
     <div className="app">
       <div className="body">
@@ -1070,8 +1136,8 @@ export default function App() {
                     repoPath={selected.path}
                     view={view}
                     status={status}
-                    onBack={() => setView({ kind: "list" })}
-                    onModeChange={(mode) => setView({ ...view, mode } as View)}
+                    onBack={onDiffBack}
+                    onModeChange={onDiffModeChange}
                     onError={setError}
                   />
                 ) : tab === "changes" ? (
@@ -1094,7 +1160,7 @@ export default function App() {
                     selected={commitDetail}
                     filesLoading={filesLoading}
                     logLimit={logLimit}
-                    onLoadMore={() => setLogLimit((l) => Math.min(1000, l + 100))}
+                    onLoadMore={onLogLoadMore}
                     onOpenCommit={openCommit}
                     onBackList={() => setCommitDetail(null)}
                     onOpenCommitDiff={handleOpenCommitDiff}
@@ -1205,10 +1271,12 @@ export default function App() {
                             执行 git 拉取/推送/提交、npm 命令，或直接输入命令回车
                           </div>
                         )}
-                        {activeLines.map((l, i) => (
-                          <div key={i} className={`term-line ${l.is_err ? "err" : ""}`}>
-                            {sanitizeTermText(l.text)}
-                          </div>
+                        {activeLines.map((l) => (
+                          <TermLineView
+                            key={l.seq ?? l.id + l.text}
+                            text={l.text}
+                            isErr={l.is_err}
+                          />
                         ))}
                         <div ref={termBottomRef} />
                       </div>

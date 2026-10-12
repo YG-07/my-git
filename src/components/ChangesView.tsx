@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { api, copyText, fileAbsPath } from "../api";
 import type { FileChange, RepoStatus } from "../types";
 import type { MenuItem } from "./ContextMenu";
@@ -35,7 +36,7 @@ const STATUS_TEXT: Record<string, string> = {
   "?": "未跟踪",
 };
 
-export default function ChangesView({
+function ChangesView({
   repoPath,
   status,
   onOpenFile,
@@ -200,3 +201,5 @@ export default function ChangesView({
     </div>
   );
 }
+
+export default memo(ChangesView);
