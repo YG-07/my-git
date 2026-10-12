@@ -7,6 +7,10 @@ interface Props {
   status: RepoStatus | null;
   onOpenFile: (fc: FileChange) => void;
   onGitOp: (op: "add" | "unstage" | "discard", fc: FileChange) => void;
+  onGroupAction: (
+    area: "staged" | "unstaged",
+    action: "add_all" | "unstage_all" | "discard_all",
+  ) => void;
   onError: (msg: string | null) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
 }
@@ -36,6 +40,7 @@ export default function ChangesView({
   status,
   onOpenFile,
   onGitOp,
+  onGroupAction,
   onError,
   openMenu,
 }: Props) {
@@ -86,7 +91,59 @@ export default function ChangesView({
     <div className="changes-view">
       {visible.map((g) => (
         <div key={g.key} className="group">
-          <div className="group-title">{g.title}</div>
+          <div className="group-title">
+            <span className="group-title-text">{g.title}</span>
+            <span className="group-actions">
+              {g.key === "unstaged" && (
+                <>
+                  <button
+                    className="icon-btn group-act"
+                    title="暂存全部（git add --all）"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGroupAction("unstaged", "add_all");
+                    }}
+                  >
+                    ＋
+                  </button>
+                  <button
+                    className="icon-btn group-act danger"
+                    title="撤销工作区全部改动（二次确认）"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGroupAction("unstaged", "discard_all");
+                    }}
+                  >
+                    撤销
+                  </button>
+                </>
+              )}
+              {g.key === "staged" && (
+                <>
+                  <button
+                    className="icon-btn group-act"
+                    title="取消暂存全部（git reset）"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGroupAction("staged", "unstage_all");
+                    }}
+                  >
+                    −
+                  </button>
+                  <button
+                    className="icon-btn group-act danger"
+                    title="撤销暂存区全部改动（二次确认）"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGroupAction("staged", "discard_all");
+                    }}
+                  >
+                    撤销
+                  </button>
+                </>
+              )}
+            </span>
+          </div>
           {g.items.map((c) => (
             <div
               key={c.path}

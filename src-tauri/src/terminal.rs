@@ -191,8 +191,46 @@ pub fn term_echo(app: &AppHandle, id: &str, text: &str) -> Result<(), String> {
 pub fn term_stop(_app: &AppHandle, id: &str) -> Result<(), String> {
     let mut guard = terms_map()?;
     if let Some(mut s) = guard.get_or_insert_with(HashMap::new).remove(id) {
+        // cmd.exe 内 spawn 的子进程（npm/node 等）是其孙进程；直接 kill cmd 不会终止它们，
+        // 会残留为孤儿进程。这里用 taskkill /T 杀掉整棵进程树（Windows 专用）。
+        #[cfg(windows)]
+        {
+            let pid = s.child.id();
+            let _ = std::process::Command::new("taskkill")
+                .arg("/F")
+                .arg("/T")
+                .arg("/PID")
+                .arg(pid.to_string())
+                .output();
+        }
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
     Ok(())
+}
+
+/// 退出应用时关闭所有终端会话（含其 spawn 的子进程树），避免残留孤儿进程
+pub fn term_stop_all() {
+    let mut guard = match terms_map() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    // 取出所有会话（替换为空 map），再在锁外逐个杀掉进程树
+    let entries: Vec<(String, TermSession)> =
+        std::mem::take(guard.get_or_insert_with(HashMap::new)).into_iter().collect();
+    drop(guard);
+    for (_id, mut s) in entries {
+        #[cfg(windows)]
+        {
+            let pid = s.child.id();
+            let _ = std::process::Command::new("taskkill")
+                .arg("/F")
+                .arg("/T")
+                .arg("/PID")
+                .arg(pid.to_string())
+                .output();
+        }
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+    }
 }

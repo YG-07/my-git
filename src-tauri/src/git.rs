@@ -903,6 +903,30 @@ pub fn git_discard(repo: &str, file: &str, untracked: bool) -> Result<(), String
     Ok(())
 }
 
+/// 暂存全部改动（含未跟踪的新文件）：git add --all
+pub fn git_add_all(repo: &str) -> Result<(), String> {
+    run_git(repo, &["add", "--all"])?;
+    Ok(())
+}
+
+/// 取消暂存全部（保留工作区改动）：git reset（mixed）
+pub fn git_unstage_all(repo: &str) -> Result<(), String> {
+    run_git(repo, &["reset"])?;
+    Ok(())
+}
+
+/// 撤销全部改动：
+/// - "unstaged"：丢弃工作区未暂存改动（恢复到暂存区 / HEAD），不触碰已暂存与未跟踪
+/// - "staged"：丢弃暂存区改动并同时撤销工作区改动（恢复到上次提交状态，git checkout HEAD -- .）
+pub fn git_discard_all(repo: &str, area: &str) -> Result<(), String> {
+    if area == "staged" {
+        run_git(repo, &["checkout", "HEAD", "--", "."])?;
+    } else {
+        run_git(repo, &["checkout", "--", "."])?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 文件系统操作：打开文件 / 在资源管理器中显示
 // ---------------------------------------------------------------------------

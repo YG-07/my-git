@@ -48,6 +48,10 @@ export const api = {
     invoke<void>("git_unstage", { path, file }),
   gitDiscard: (path: string, file: string, untracked: boolean) =>
     invoke<void>("git_discard", { path, file, untracked }),
+  gitAddAll: (path: string) => invoke<void>("git_add_all", { path }),
+  gitUnstageAll: (path: string) => invoke<void>("git_unstage_all", { path }),
+  gitDiscardAll: (path: string, area: "staged" | "unstaged") =>
+    invoke<void>("git_discard_all", { path, area }),
   openFile: (path: string) => invoke<void>("open_file", { path }),
   openInFolder: (path: string) => invoke<void>("open_in_folder", { path }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),

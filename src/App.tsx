@@ -25,8 +25,8 @@ const TERM_MAX_LINES = 2000;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.2", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-09",
+  version: "0.2.3", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-12",
 };
 
 interface TermTab {
@@ -34,6 +34,8 @@ interface TermTab {
   repo: string;
   title: string;
   lines: TermLine[];
+  /** 最近一次执行的命令（用于"重启"按钮重跑） */
+  lastCmd?: string;
 }
 
 const FONT_MIN = 12;
@@ -145,6 +147,15 @@ export default function App() {
   });
   const termTabsWidthRef = useRef(termTabsWidth);
   termTabsWidthRef.current = termTabsWidth;
+  // 终端面板高度（拖拽分割线调整，localStorage 全局记住）
+  const [termHeight, setTermHeight] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem("gpTermHeight") ?? "240", 10);
+    return Number.isFinite(v) ? Math.min(600, Math.max(120, v)) : 240;
+  });
+  const termHeightRef = useRef(termHeight);
+  termHeightRef.current = termHeight;
+  // 终端是否铺满右侧主区域
+  const [termMaximized, setTermMaximized] = useState(false);
   // 界面字号（Ctrl + / - 微调，阈值 12px ~ 20px，步进 1px）
   const [fontSize, setFontSize] = useState<number>(() => {
     const v = parseInt(localStorage.getItem("gpFontSize") ?? "14", 10);
@@ -396,6 +407,18 @@ export default function App() {
     [],
   );
 
+  // 刷新选中仓库：状态 + 提交记录 + 侧栏（更改数 + 未推送数）统一刷新入口
+  const refreshAll = useCallback(
+    async (silent = false) => {
+      await refresh(silent);
+      await refreshSidebarCounts();
+    },
+    [refresh, refreshSidebarCounts],
+  );
+
+  // 首次打开（挂载后仓库选中就绪）时执行一次可见刷新
+  const firstOpenRef = useRef(true);
+
   // 选中仓库变化时加载（重置提交详情与分支筛选）
   useEffect(() => {
     setLogRefs(null);
@@ -409,7 +432,13 @@ export default function App() {
     setCommitDetail(null);
     setFilesLoading(false);
     setView({ kind: "list" });
-    refresh(true);
+    if (firstOpenRef.current) {
+      // 刚打开系统后立刻刷新仓库状态（选中仓库状态 + 侧栏计数），并显示加载状态
+      firstOpenRef.current = false;
+      refreshAll(false);
+    } else {
+      refresh(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath]);
 
@@ -445,12 +474,12 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") {
         e.preventDefault();
-        refresh(false);
+        refreshAll(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [refresh]);
+  }, [refreshAll]);
 
   // ---------- 通用：右键菜单 / 弹窗 ----------
 
@@ -517,6 +546,7 @@ export default function App() {
       closeTabsByTitle(fullTitle);
       const id = await termNewTab(repo, fullTitle);
       await api.termExec(id, command);
+      setTerms((prev) => prev.map((t) => (t.id === id ? { ...t, lastCmd: command } : t)));
       if (afterMs) {
         await new Promise((r) => setTimeout(r, afterMs));
       }
@@ -548,10 +578,22 @@ export default function App() {
         id = await termNewTab(repo.path);
       }
       await api.termExec(id!, cmd);
+      setTerms((prev) => prev.map((t) => (t.id === id! ? { ...t, lastCmd: cmd } : t)));
     } catch (e) {
       setError(String(e));
     }
   }, [termCmd, termNewTab]);
+
+  /** 重新运行某终端最近一次执行的命令（清空输出后重跑） */
+  const termRestart = useCallback((id: string) => {
+    const t = termsRef.current.find((x) => x.id === id);
+    if (!t || !t.lastCmd) {
+      setToast("暂无可重跑的命令");
+      return;
+    }
+    setTerms((prev) => prev.map((x) => (x.id === id ? { ...x, lines: [] } : x)));
+    api.termExec(id, t.lastCmd).catch((e) => setError(String(e)));
+  }, []);
 
   const termCloseTab = useCallback((id: string) => {
     api.termStop(id).catch(() => {});
@@ -656,13 +698,13 @@ export default function App() {
       if (action === "pull") {
         setBusy(true);
         termRunOp(p, "git pull", "拉取", 1500)
-          .then(() => refresh(false))
+          .then(() => refreshAll(false))
           .catch((e) => setError(String(e)))
           .finally(() => setBusy(false));
       } else if (action === "push") {
         setBusy(true);
         termRunOp(p, "git push", "推送", 1500)
-          .then(() => refresh(false))
+          .then(() => refreshAll(false))
           .catch((e) => setError(String(e)))
           .finally(() => setBusy(false));
       } else if (action === "commit") {
@@ -683,7 +725,7 @@ export default function App() {
                 } catch {
                   /* 终端提示失败不影响提交 */
                 }
-                refresh(false);
+                refreshAll(false);
               })
               .catch((e) => setError(String(e)));
           },
@@ -692,7 +734,7 @@ export default function App() {
         handleSwitchBranch(repo);
       }
     },
-    [ask, handleSwitchBranch, refresh, termEchoOp, termRunOp],
+    [ask, handleSwitchBranch, refresh, refreshAll, termEchoOp, termRunOp],
   );
 
   // ---------- 更改页：每个文件的 git 操作 ----------
@@ -704,7 +746,7 @@ export default function App() {
       const p = repo.path;
       const run = (fn: () => Promise<void>) =>
         fn()
-          .then(() => refresh(true))
+          .then(() => refreshAll(true))
           .catch((e) => setError(String(e)));
       if (op === "add") {
         run(() => api.gitAdd(p, fc.path));
@@ -724,7 +766,40 @@ export default function App() {
         });
       }
     },
-    [ask, refresh],
+    [ask, refreshAll],
+  );
+
+  // ---------- 更改页：分组批量操作（一键暂存/取消暂存全部、撤销整组改动） ----------
+
+  const handleGroupAction = useCallback(
+    (
+      area: "staged" | "unstaged",
+      action: "add_all" | "unstage_all" | "discard_all",
+    ) => {
+      const repo = selectedRef.current;
+      if (!repo) return;
+      const p = repo.path;
+      if (action === "add_all") {
+        api.gitAddAll(p).then(() => refreshAll(true)).catch((e) => setError(String(e)));
+      } else if (action === "unstage_all") {
+        api.gitUnstageAll(p).then(() => refreshAll(true)).catch((e) => setError(String(e)));
+      } else {
+        const msg =
+          area === "staged"
+            ? "将丢弃暂存区的全部改动（恢复到上次提交状态），此操作不可恢复，确定吗？"
+            : "将丢弃工作区的全部改动，此操作不可恢复，确定吗？";
+        ask({
+          kind: "confirm",
+          title: "撤销改动",
+          message: msg,
+          danger: true,
+          okText: "撤销",
+          onOk: () =>
+            api.gitDiscardAll(p, area).then(() => refreshAll(true)).catch((e) => setError(String(e))),
+        });
+      }
+    },
+    [ask, refreshAll],
   );
 
   // ---------- 提交记录：回滚至此提交 ----------
@@ -884,6 +959,11 @@ export default function App() {
         "同命令不同文件夹自动生成独立终端（按文件夹名区分）",
         "终端标签栏可拖拽分割线，宽度全局记忆",
         "托盘右键菜单稳定显示，护眼主题未同步数改灰",
+        "启动后自动刷新选中仓库状态与侧栏计数（可见加载态）",
+        "工作区改动支持整组批量操作：一键暂存全部 / 取消暂存全部 / 撤销整组改动",
+        "终端面板支持垂直拖拽调整高度、最大化、重启会话",
+        "关闭终端标签或退出应用时清理整棵进程树，避免 npm、node 等子进程残留",
+        "控制台字体改用 JetBrains Mono 优先",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },
@@ -947,7 +1027,7 @@ export default function App() {
             window.addEventListener("mouseup", onUp);
           }}
         />
-        <div className="main">
+        <div className={`main ${termMaximized ? "term-fill" : ""}`}>
           {!selected ? (
             <div className="empty-state">
               <div className="empty-icon">⎇</div>
@@ -967,7 +1047,7 @@ export default function App() {
                 busy={busy}
                 tab={tab}
                 onTabChange={handleTabChange}
-                onRefresh={() => refresh(false)}
+                onRefresh={() => refreshAll(false)}
                 onOpenCmd={handleOpenCmd}
                 onAbout={openAbout}
                 onSwitchBranch={() => handleSwitchBranch(selected)}
@@ -1000,6 +1080,7 @@ export default function App() {
                     status={status}
                     onOpenFile={handleOpenFile}
                     onGitOp={handleGitOp}
+                    onGroupAction={handleGroupAction}
                     onError={setError}
                     openMenu={openMenu}
                   />
@@ -1032,7 +1113,37 @@ export default function App() {
                   />
                 )}
               </div>
-              <div className="term-panel">
+              <div
+                className="term-panel"
+                style={termVisible && !termMaximized ? { height: termHeight } : undefined}
+              >
+                {termVisible && !termMaximized && (
+                  <div
+                    className="term-resizer"
+                    title="拖拽调整终端高度"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startY = e.clientY;
+                      const startH = termHeightRef.current;
+                      document.body.classList.add("row-resizing");
+                      const onMove = (ev: MouseEvent) => {
+                        const next = Math.min(
+                          600,
+                          Math.max(120, startH + (startY - ev.clientY)),
+                        );
+                        setTermHeight(next);
+                      };
+                      const onUp = () => {
+                        document.body.classList.remove("row-resizing");
+                        window.removeEventListener("mousemove", onMove);
+                        window.removeEventListener("mouseup", onUp);
+                        localStorage.setItem("gpTermHeight", String(termHeightRef.current));
+                      };
+                      window.addEventListener("mousemove", onMove);
+                      window.addEventListener("mouseup", onUp);
+                    }}
+                  />
+                )}
                 <div
                   className="term-head"
                   onClick={() => setTermVisible((v) => !v)}
@@ -1068,6 +1179,13 @@ export default function App() {
                       }
                     >
                       ␡
+                    </button>
+                    <button
+                      className="icon-btn"
+                      title={termMaximized ? "还原终端高度" : "铺满终端（上下拖动可调整高度）"}
+                      onClick={() => setTermMaximized((v) => !v)}
+                    >
+                      ⇕
                     </button>
                     <button
                       className="icon-btn"
@@ -1147,6 +1265,16 @@ export default function App() {
                           title={`${t.title} · ${t.repo}`}
                         >
                           <span className="term-tab-name">{t.title}</span>
+                          <button
+                            className="icon-btn term-tab-restart"
+                            title="重新运行最新命令"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              termRestart(t.id);
+                            }}
+                          >
+                            ⟳
+                          </button>
                           <button
                             className="icon-btn term-tab-close"
                             title="关闭此终端"

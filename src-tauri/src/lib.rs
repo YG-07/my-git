@@ -153,6 +153,21 @@ fn git_discard(path: String, file: String, untracked: bool) -> Result<(), String
 }
 
 #[tauri::command]
+fn git_add_all(path: String) -> Result<(), String> {
+    git::git_add_all(&path)
+}
+
+#[tauri::command]
+fn git_unstage_all(path: String) -> Result<(), String> {
+    git::git_unstage_all(&path)
+}
+
+#[tauri::command]
+fn git_discard_all(path: String, area: String) -> Result<(), String> {
+    git::git_discard_all(&path, &area)
+}
+
+#[tauri::command]
 fn open_file(path: String) -> Result<(), String> {
     git::open_file(&path)
 }
@@ -308,6 +323,12 @@ pub fn run() {
             term_stop,
             open_url
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // 应用真正退出时，关闭所有终端会话（含其 spawn 的子进程树），避免残留孤儿进程
+            if let tauri::RunEvent::Exit = event {
+                terminal::term_stop_all();
+            }
+        });
 }

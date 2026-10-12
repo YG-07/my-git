@@ -21,7 +21,7 @@
   --blue: #569cd6;
   --warn: #e8920c;
   --unpushed: #3fb950;
-  --mono: "Consolas", "JetBrains Mono", "Courier New", monospace;
+  --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
   --add-bg: rgba(46, 160, 67, 0.15);
   --add-text: rgba(46, 160, 67, 0.35);
   --remove-bg: rgba(248, 81, 73, 0.15);
@@ -579,12 +579,53 @@ body.col-resizing * {
 }
 
 .group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 0.786rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--fg-dim);
   padding: 12px 16px 4px;
   font-weight: 600;
+}
+
+.group-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.group-act {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--fg-dim);
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 0.786rem;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  padding: 0;
+}
+
+.group-act:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+  border-color: var(--accent);
+}
+
+.group-act.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
 }
 
 .file-row {
@@ -1724,6 +1765,44 @@ body.dragging * {
   background: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
+  min-height: 0;
+}
+
+/* 终端面板高度拖拽分割线（上下拖动调整） */
+.term-resizer {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.term-resizer:hover {
+  background: var(--accent);
+}
+
+body.row-resizing {
+  user-select: none;
+  cursor: row-resize;
+}
+
+body.row-resizing * {
+  cursor: row-resize !important;
+}
+
+/* 终端铺满右侧主区域：隐藏内容区，终端占满剩余高度 */
+.main.term-fill .content {
+  display: none;
+}
+
+.main.term-fill .term-panel {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.main.term-fill .term-resizer {
+  display: none;
 }
 
 .term-head {
@@ -1772,7 +1851,8 @@ body.dragging * {
 }
 
 .term-body {
-  height: 168px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   background: var(--bg);
   border-top: 1px solid var(--border);
@@ -1836,6 +1916,8 @@ html[data-theme="eye"] .term-line.err {
 .term-body-row {
   display: flex;
   align-items: stretch;
+  flex: 1;
+  min-height: 0;
   border-top: 1px solid var(--border);
 }
 
@@ -1916,6 +1998,18 @@ html[data-theme="eye"] .term-line.err {
 
 .term-tab-close:hover {
   color: var(--danger);
+  background: transparent;
+}
+
+.term-tab-restart {
+  width: 16px;
+  height: 16px;
+  font-size: 0.786rem;
+  color: var(--fg-dim2);
+}
+
+.term-tab-restart:hover {
+  color: var(--accent);
   background: transparent;
 }
 
