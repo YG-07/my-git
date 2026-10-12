@@ -21,11 +21,13 @@ import Modal, { type ModalState } from "./components/Modal";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const TERM_MAX_LINES = 2000;
+// 单次 flush 最多应用的终端行数：长时间暂停（如拖拽窗口）后分多拍补吐，避免一次性卡死
+const TERM_FLUSH_MAX = 800;
 
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.3", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  version: "0.2.4", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
   updateDate: "2026-10-12",
 };
 
@@ -186,6 +188,15 @@ export default function App() {
   const termBufRef = useRef<Record<string, TermLine[]>>({});
   const termFlushRef = useRef<number | null>(null);
   const termSeqRef = useRef(0);
+  // 供外部（如拖拽结束恢复时）主动排一次终端输出冲刷
+  const termScheduleRef = useRef<() => void>(() => {});
+
+  // 拖拽/缩放窗口期间暂停后台任务（原生钩子通过 window-drag 事件通知）。
+  // 原生标题栏拖拽时 Windows 进入模态移动循环，若主线程持续被终端输出刷新 /
+  // 仓库轮询占满，窗口移动就会明显卡顿。
+  const dragPauseRef = useRef(false);
+  // 连续多少个轮询周期仍处于暂停态（看门狗计数，防原生结束事件异常丢失）
+  const dragStuckRef = useRef(0);
 
   // 主题应用到 <html data-theme>
   useEffect(() => {
@@ -237,6 +248,52 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", onCtx);
   }, []);
 
+  // ---------- 拖拽/缩放窗口期间暂停后台任务 ----------
+  // Rust 侧子类化钩子在原生拖拽/缩放开始、结束时发出 window-drag 事件；
+  // 暂停期间终端输出只进缓冲区不渲染，仓库轮询也跳过，把主线程让给窗口移动。
+  const resumeBackground = useCallback(() => {
+    dragPauseRef.current = false;
+    dragStuckRef.current = 0;
+    // 恢复后立刻冲刷拖拽期间积压的终端输出
+    termScheduleRef.current();
+  }, []);
+
+  const pauseBackground = useCallback(() => {
+    dragPauseRef.current = true;
+  }, []);
+
+  // 监听原生拖拽/缩放事件；另用 onMoved 兜底——原生拖拽结束后 tao 会补发一批
+  // Moved 事件（拖拽中被模态循环阻塞、结束后才派发），此时也确保恢复暂停态。
+  useEffect(() => {
+    let unlistenDrag: (() => void) | undefined;
+    let unlistenMoved: (() => void) | undefined;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<boolean>("window-drag", (e) => {
+          if (e.payload) pauseBackground();
+          else resumeBackground();
+        }),
+      )
+      .then((f) => {
+        unlistenDrag = f;
+      })
+      .catch(() => {
+        /* 事件系统不可用时静默 */
+      });
+    getCurrentWindow()
+      .onMoved(() => resumeBackground())
+      .then((f) => {
+        unlistenMoved = f;
+      })
+      .catch(() => {
+        /* 窗口事件不可用时静默 */
+      });
+    return () => {
+      unlistenDrag?.();
+      unlistenMoved?.();
+    };
+  }, [pauseBackground, resumeBackground]);
+
   // 监听终端输出事件（按会话 id 分发）
   // 高频输出（如 npm run dev）若每条都 setState 会每秒触发上百次整树重渲染，拖垮主线程（连拖拽窗口都卡）。
   // 这里先把每一行攒进缓冲区并只清洗一次，再用 ~30ms 节流统一刷一次 state。
@@ -245,10 +302,22 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     const flush = () => {
       termFlushRef.current = null;
+      // 拖拽/缩放窗口期间暂停渲染：只攒缓冲不冲刷，恢复时由 termScheduleRef 统一排程
+      if (dragPauseRef.current) return;
       const buf = termBufRef.current;
       termBufRef.current = {};
       const has = Object.keys(buf).length > 0;
       if (!has) return;
+      // 单次最多应用 TERM_FLUSH_MAX 行，超出部分留到下一拍：避免长时间暂停后
+      // （如拖着窗口跑了几十秒 npm 输出）一次性补吐把主线程卡死
+      const leftover: Record<string, TermLine[]> = {};
+      for (const id of Object.keys(buf)) {
+        const add = buf[id];
+        if (add.length > TERM_FLUSH_MAX) {
+          leftover[id] = add.slice(TERM_FLUSH_MAX);
+          buf[id] = add.slice(0, TERM_FLUSH_MAX);
+        }
+      }
       setTerms((prev) =>
         prev.map((t) => {
           const add = buf[t.id];
@@ -256,11 +325,23 @@ export default function App() {
           return { ...t, lines: [...t.lines, ...add].slice(-TERM_MAX_LINES) };
         }),
       );
+      if (Object.keys(leftover).length > 0) {
+        // 剩余行接在既有缓冲前面，保证时间顺序
+        for (const id of Object.keys(leftover)) {
+          termBufRef.current[id] = [
+            ...leftover[id],
+            ...(termBufRef.current[id] ?? []),
+          ];
+        }
+        schedule();
+      }
     };
     const schedule = () => {
       if (termFlushRef.current != null) return;
+      if (dragPauseRef.current) return; // 暂停期间不排程，恢复时统一冲刷
       termFlushRef.current = window.setTimeout(flush, 30);
     };
+    termScheduleRef.current = schedule;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen<TermLine>("term-output", (e) => {
@@ -372,7 +453,8 @@ export default function App() {
     let unlisten: (() => void) | undefined;
 
     const refreshNow = () => {
-      if (mounted) refreshSidebarCounts();
+      // 拖拽/缩放窗口期间暂停刷新，把主线程让给窗口移动
+      if (mounted && !dragPauseRef.current) refreshSidebarCounts();
     };
     const start = () => {
       if (timer !== undefined) return;
@@ -496,6 +578,16 @@ export default function App() {
     if (!selected) return;
     const id = window.setInterval(async () => {
       if (pollingRef.current || document.hidden) return;
+      // 拖拽/缩放窗口期间暂停轮询：轮询会拉取仓库状态与提交记录并触发整树重渲染，
+      // 与窗口移动叠加时卡顿非常明显
+      if (dragPauseRef.current) {
+        // 看门狗：原生结束事件理论上必达，但若异常丢失，最多 60 秒强制恢复，
+        // 避免后台任务被无限期暂停
+        dragStuckRef.current += 1;
+        if (dragStuckRef.current >= 12) resumeBackground();
+        return;
+      }
+      dragStuckRef.current = 0;
       pollingRef.current = true;
       try {
         await refresh(true);
@@ -504,7 +596,7 @@ export default function App() {
       }
     }, 5000);
     return () => window.clearInterval(id);
-  }, [selected, refresh]);
+  }, [selected, refresh, resumeBackground]);
 
   // Ctrl/Cmd + R 手动刷新
   useEffect(() => {

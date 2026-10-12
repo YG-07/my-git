@@ -1,5 +1,7 @@
 mod git;
 mod terminal;
+#[cfg(windows)]
+mod draghook;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
@@ -272,6 +274,10 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            // 原生窗口移动/缩放钩子：拖拽期间向前端发 window-drag 事件，
+            // 前端据此暂停终端输出刷新与仓库轮询，消除拖拽卡顿
+            #[cfg(windows)]
+            draghook::install(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
