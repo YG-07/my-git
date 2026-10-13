@@ -115,7 +115,7 @@ function ChangesView({
                       onGroupAction("unstaged", "discard_all");
                     }}
                   >
-                    撤销
+                    ↺
                   </button>
                 </>
               )}
@@ -139,7 +139,7 @@ function ChangesView({
                       onGroupAction("staged", "discard_all");
                     }}
                   >
-                    撤销
+                    ↺
                   </button>
                 </>
               )}
