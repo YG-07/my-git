@@ -27,8 +27,8 @@ const TERM_FLUSH_MAX = 800;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.4", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-12",
+  version: "0.2.5", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-14",
 };
 
 interface TermTab {
@@ -1108,6 +1108,7 @@ export default function App() {
         "托盘右键菜单稳定显示，护眼主题未同步数改灰",
         "启动后自动刷新选中仓库状态与侧栏计数（可见加载态）",
         "工作区改动支持整组批量操作：一键暂存全部 / 取消暂存全部 / 撤销整组改动",
+        "工作区改动扁平化：未跟踪文件夹展开为具体文件，逐个预览 / 暂存 / 撤销",
         "终端面板支持垂直拖拽调整高度、最大化、重启会话",
         "关闭终端标签或退出应用时清理整棵进程树，避免 npm、node 等子进程残留",
         "控制台字体改用 JetBrains Mono 优先",

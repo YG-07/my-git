@@ -1,7 +1,8 @@
 //! Git 本地操作封装：全部通过调用系统 git 命令完成，仅使用本地功能。
 //!
 //! 输出格式已实证（git 2.55）：
-//! - `status --porcelain=v1 -z`：条目以 NUL 分隔，首两字符为 XY 状态码；
+//! - `status --porcelain=v1 -z -uall`：条目以 NUL 分隔，首两字符为 XY 状态码；
+//!   `-uall` 把未跟踪文件夹展开为其中的每个文件（改动列表扁平化，不折叠成单条目录记录）；
 //!   重命名条目为 `R  新路径\0原路径\0`（新路径在前）。
 //! - `diff --name-status`（无 -z）：重命名为 `R100\t原路径\t新路径`（原路径在前）。
 
@@ -353,7 +354,9 @@ fn run_git_timeout(
 
 pub fn repo_status(repo: &str) -> Result<RepoStatus, String> {
     let branch = get_branch(repo);
-    let raw = run_git(repo, &["status", "--porcelain=v1", "-z"])?;
+    // -uall：把未跟踪文件夹展开成其中的每个文件单独列出（扁平化），
+    // 而不是折叠成一条 "?? 文件夹/" 记录，保证文件夹内的改动文件都能逐条预览/暂存/撤销
+    let raw = run_git(repo, &["status", "--porcelain=v1", "-z", "-uall"])?;
     let changes = parse_status(repo, &raw);
     let (insertions, deletions) = diff_stats(repo)?;
     Ok(RepoStatus {
@@ -784,8 +787,9 @@ pub fn file_content(repo: &str, file: &str) -> Result<FileContent, String> {
 // ---------------------------------------------------------------------------
 
 /// 工作区改动文件数（侧栏徽标）：status --porcelain 非空行数
+/// （与 repo_status 一致加 -uall：未跟踪文件夹按其中的文件计数，徽标与改动列表口径一致）
 pub fn repo_changes_count(repo: &str) -> Result<u32, String> {
-    let out = run_git(repo, &["status", "--porcelain"])?;
+    let out = run_git(repo, &["status", "--porcelain", "-uall"])?;
     let text = String::from_utf8_lossy(&out);
     Ok(text.lines().filter(|l| !l.trim().is_empty()).count() as u32)
 }
@@ -1265,5 +1269,63 @@ mod tests {
             "应至少有一个当前分支，实际: {:?}",
             branches
         );
+    }
+
+    /// 未跟踪文件夹应展开为其中的每个文件（-uall）：改动列表扁平化，
+    /// 不能把整个文件夹折叠成一条 "?? 文件夹/" 记录；.gitignore 的文件不出现在列表中。
+    #[test]
+    fn status_expands_untracked_directories() {
+        let dir = std::env::temp_dir().join("gp_status_uall_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("newdir/sub")).unwrap();
+        let repo = dir.to_str().unwrap();
+
+        run_git(repo, &["init", "-q"]).unwrap();
+        run_git(
+            repo,
+            &[
+                "-c",
+                "user.email=t@t.com",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        )
+        .unwrap();
+
+        // 未跟踪文件夹（含嵌套子目录）+ 一个被 .gitignore 忽略的文件
+        fs::write(dir.join("newdir/a.txt"), "a").unwrap();
+        fs::write(dir.join("newdir/sub/b.txt"), "b").unwrap();
+        fs::write(dir.join("newdir/skip.log"), "ignored").unwrap();
+        fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
+
+        let raw = run_git(repo, &["status", "--porcelain=v1", "-z", "-uall"]).unwrap();
+        let changes = parse_status(repo, &raw);
+        let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+
+        assert!(
+            paths.contains(&"newdir/a.txt") && paths.contains(&"newdir/sub/b.txt"),
+            "未跟踪文件夹应展开为具体文件，实际: {:?}",
+            paths
+        );
+        assert!(
+            !paths.iter().any(|p| *p == "newdir" || *p == "newdir/"),
+            "不应再出现折叠的文件夹记录，实际: {:?}",
+            paths
+        );
+        assert!(
+            !paths.iter().any(|p| p.ends_with("skip.log")),
+            ".gitignore 的文件不应出现在改动列表中，实际: {:?}",
+            paths
+        );
+        for c in &changes {
+            assert!(!c.is_dir, "展开后不应再有目录条目: {:?}", c.path);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
