@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+// raw_arg：explorer /select 参数需原样传递（不能被 Rust 自动加引号）
+use std::os::windows::process::CommandExt;
 use std::sync::{mpsc, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -945,13 +947,50 @@ pub fn open_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 在资源管理器中打开并选中该文件
+/// 在资源管理器中打开并选中该文件。
+///
+/// 三个坑：
+/// 1. 路径分隔符必须统一为反斜杠——前端用 `\` 拼接仓库路径与 git 相对路径，
+///    而 git 路径内部是 `/`，混用（`D:\repo\src/App.tsx`）会导致 explorer
+///    `/select` 解析失败、打开错误位置；
+/// 2. `/select,"路径"` 是 explorer 的标准形式且必须原样整段传参：若把
+///    `/select,含空格路径` 当成一个参数，Rust 会给整段加引号，explorer
+///    同样解析失败；
+/// 3. 目标文件不存在时（已删除的改动、历史提交里的路径）不能走 /select，
+///    explorer 找不到文件会打开默认位置——退化为打开仍存在的最近上级目录。
 pub fn open_in_folder(path: &str) -> Result<(), String> {
-    Command::new("explorer")
-        .arg(format!("/select,{}", path))
-        .spawn()
-        .map_err(|e| format!("打开所在目录失败: {e}"))?;
+    let normalized = normalize_sep(path);
+    let target = Path::new(&normalized);
+    let mut cmd = Command::new("explorer");
+    if target.exists() {
+        cmd.raw_arg(format!("/select,\"{normalized}\""));
+    } else if let Some(dir) = nearest_existing_dir(target) {
+        cmd.arg(dir);
+    } else {
+        return Err(format!("路径不存在: {path}"));
+    }
+    cmd.spawn().map_err(|e| format!("打开所在目录失败: {e}"))?;
     Ok(())
+}
+
+/// 统一路径分隔符为反斜杠（explorer /select 不接受混用分隔符）
+fn normalize_sep(path: &str) -> String {
+    path.replace('/', "\\")
+}
+
+/// 沿路径向上找仍存在的最近目录；不存在返回 None（根路径等边界情况）
+fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    let mut dir = path.parent();
+    while let Some(d) = dir {
+        if d.as_os_str().is_empty() {
+            return None;
+        }
+        if d.exists() {
+            return Some(d.to_path_buf());
+        }
+        dir = d.parent();
+    }
+    None
 }
 
 /// 在资源管理器中打开目录
@@ -1325,6 +1364,36 @@ mod tests {
         for c in &changes {
             assert!(!c.is_dir, "展开后不应再有目录条目: {:?}", c.path);
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 路径分隔符必须统一为反斜杠：前端拼接出的混合分隔符
+    /// （`D:\repo\src/App.tsx`）会让 explorer /select 解析失败。
+    #[test]
+    fn normalize_sep_unifies_separators() {
+        assert_eq!(
+            normalize_sep(r"D:\WorkSpace\repo\src/App.tsx"),
+            r"D:\WorkSpace\repo\src\App.tsx"
+        );
+        assert_eq!(normalize_sep("src/App.tsx"), r"src\App.tsx");
+        assert_eq!(normalize_sep(r"D:\repo\README.md"), r"D:\repo\README.md");
+    }
+
+    /// 文件不存在时向上找仍存在的最近目录（已删除改动 / 历史提交路径的场景）。
+    #[test]
+    fn nearest_existing_dir_walks_up() {
+        let dir = std::env::temp_dir().join("gp_nearest_dir_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/b")).unwrap();
+
+        // 所在目录存在：直接返回该目录
+        let p = dir.join("a/b/file.txt");
+        assert_eq!(nearest_existing_dir(&p), Some(dir.join("a/b")));
+
+        // 中间目录整层不存在：向上找到第一个存在的目录
+        let gone = dir.join("gone/deeper/file.txt");
+        assert_eq!(nearest_existing_dir(&gone), Some(dir.clone()));
 
         let _ = fs::remove_dir_all(&dir);
     }
