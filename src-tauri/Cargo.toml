@@ -1,6 +1,6 @@
 [package]
 name = "gitpilot"
-version = "0.2.5"
+version = "0.2.6"
 description = "本地 Git 桌面小工具：多仓库管理、工作区改动、提交记录、Diff 预览"
 authors = ["you"]
 edition = "2021"
@@ -12,6 +12,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+# 终端进程树清理（Job Object）：KILL_ON_JOB_CLOSE 瞬间杀掉 cmd 及其全部孙进程
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

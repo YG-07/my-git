@@ -2,7 +2,7 @@
 
 基于 **Tauri v2（Rust + React + TypeScript）** 构建的轻量本地 Git 工具，参考 VS Code 的源代码管理界面。覆盖日常 Git 工作流的读与写：改动查看、Diff 预览、暂存/回滚、提交、拉取推送，并内置多标签终端与前端项目启动器。
 
-当前版本：**v0.2.4**
+当前版本：**v0.2.6**
 
 ## 功能
 
@@ -61,6 +61,20 @@ npm run tauri build    # 产物：src-tauri/target/release/bundle/nsis/*.exe
 ```
 
 ## 更新日志
+
+### v0.2.6
+
+修复关闭终端卡死（主线程阻塞），全部命令异步化。
+
+**修复**
+- 关闭终端时卡好几秒、拖不了窗口 / 点不了按钮：根因是同步命令在 Tauri 主线程执行，`term_stop` 内 `taskkill /F /T` 阻塞等待杀进程树，占住主线程（即 Windows 消息循环线程）1~3 秒
+
+**优化**
+- 全部 Tauri 命令异步化（`async` + blocking 线程池）：git 调用、写 stdin、杀进程等阻塞操作不再占用主线程
+- 终端进程树清理改用 Windows **Job Object**（`KILL_ON_JOB_CLOSE`）：关闭会话时瞬间杀光 cmd 及其 npm / node 孙进程，替代原来阻塞等待的 taskkill；Job 创建失败时降级为不等待的 taskkill
+- 终端输出改为 Rust 侧 ~16ms 窗口合并批量推送，高频输出（`npm run dev`）的 IPC 事件量从约 1000 条/秒降至约 60 条/秒
+- git 命令增加并发上限（4 个）：多仓库轮询时不再同时跑几十个 git 进程
+- 终端全局锁临界区缩小为「取出会话」，杀进程在锁外执行，不再挡住其他会话的新建 / 执行
 
 ### v0.2.5
 

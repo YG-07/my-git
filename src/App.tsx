@@ -27,8 +27,8 @@ const TERM_FLUSH_MAX = 800;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.5", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-14",
+  version: "0.2.6", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-16",
 };
 
 interface TermTab {
@@ -344,14 +344,19 @@ export default function App() {
     termScheduleRef.current = schedule;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
-        listen<TermLine>("term-output", (e) => {
+        // Rust 侧按 ~16ms 窗口合并输出，事件负载为 TermLine[]（批量）。
+        // 兼容单条旧负载，双格式都能正常解析。
+        listen<TermLine[] | TermLine>("term-output", (e) => {
           if (!mounted) return;
-          const line: TermLine = {
-            ...e.payload,
-            text: sanitizeTermText(e.payload.text),
-            seq: termSeqRef.current++,
-          };
-          (termBufRef.current[e.payload.id] ??= []).push(line);
+          const batch = Array.isArray(e.payload) ? e.payload : [e.payload];
+          for (const raw of batch) {
+            const line: TermLine = {
+              ...raw,
+              text: sanitizeTermText(raw.text),
+              seq: termSeqRef.current++,
+            };
+            (termBufRef.current[raw.id] ??= []).push(line);
+          }
           schedule();
         }),
       )
@@ -1116,6 +1121,9 @@ export default function App() {
         "重新执行命令改为关闭旧会话后重开同名会话，运行中的命令也能可靠重跑",
         "拖拽/缩放窗口期间自动暂停后台任务（终端输出渲染、仓库轮询），窗口移动更顺滑",
         "终端输出恢复后分拍补吐，长时间暂停也不会一次性卡死",
+        "修复关闭终端卡死：全部命令异步化，git 调用与进程等待不再阻塞界面（窗口可拖拽、按钮可点击）",
+        "终端进程树清理改用 Windows Job Object，关闭会话瞬间杀光 cmd 及 npm/node 子进程，无残留",
+        "终端输出批量推送（16ms 合并）+ git 命令并发上限，高频输出与多仓库轮询更顺滑",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },

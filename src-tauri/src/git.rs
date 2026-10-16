@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 // raw_arg：explorer /select 参数需原样传递（不能被 Rust 自动加引号）
 use std::os::windows::process::CommandExt;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -293,6 +293,53 @@ fn common_git_paths() -> Vec<PathBuf> {
     v
 }
 
+/// git 命令并发上限：多仓库轮询（30s × N 仓库）+ 手动刷新 + 终端输出叠加时，
+/// 防止同时跑几十个 git 进程把 CPU / 磁盘打满（命令已全部异步化，排队发生在
+/// blocking 线程上，不会卡界面）。
+const GIT_CONCURRENCY: u32 = 4;
+
+/// 简易计数信号量（Mutex + Condvar 实现，避免依赖较新标准库 API）
+struct GitSemaphore {
+    count: Mutex<u32>,
+    cv: Condvar,
+}
+
+impl GitSemaphore {
+    fn acquire(&self) {
+        let mut count = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        while *count == 0 {
+            count = self.cv.wait(count).unwrap_or_else(|e| e.into_inner());
+        }
+        *count -= 1;
+    }
+
+    fn release(&self) {
+        let mut count = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        if *count < GIT_CONCURRENCY {
+            *count += 1;
+        }
+        self.cv.notify_one();
+    }
+}
+
+static GIT_SEM: OnceLock<GitSemaphore> = OnceLock::new();
+
+fn git_sem() -> &'static GitSemaphore {
+    GIT_SEM.get_or_init(|| GitSemaphore {
+        count: Mutex::new(GIT_CONCURRENCY),
+        cv: Condvar::new(),
+    })
+}
+
+/// git 并发许可：Drop 时自动释放名额
+struct GitPermit;
+
+impl Drop for GitPermit {
+    fn drop(&mut self) {
+        git_sem().release();
+    }
+}
+
 fn run_git(repo: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     run_git_timeout(repo, args, GIT_TIMEOUT)
 }
@@ -307,6 +354,10 @@ fn run_git_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    // 先拿并发名额（可能在 blocking 线程上排队等待），再起 git 子进程
+    git_sem().acquire();
+    let _permit = GitPermit;
+
     let (tx, rx) = mpsc::channel();
     let repo = repo.to_string();
     let exe = git_exe();

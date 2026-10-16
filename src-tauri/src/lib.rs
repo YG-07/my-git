@@ -6,226 +6,245 @@ mod draghook;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
 
-#[tauri::command]
-fn get_repos(app: tauri::AppHandle) -> Vec<git::RepoConfig> {
-    git::get_repos(&app)
+/// 把阻塞逻辑丢到 tauri 的 blocking 线程池执行。
+/// Tauri 中同步命令会在主线程（Windows 消息循环线程）上执行，git 调用、
+/// 进程等待等操作一旦占用主线程，窗口就会拖不动、按钮点不了——
+/// 所有命令统一走这里异步化。
+async fn bg<T, F>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("任务执行失败: {e}"))?
 }
 
 #[tauri::command]
-fn add_repo(app: tauri::AppHandle, path: String) -> Result<Vec<git::RepoConfig>, String> {
-    git::add_repo(&app, path)
+async fn get_repos(app: tauri::AppHandle) -> Vec<git::RepoConfig> {
+    bg(move || Ok::<_, String>(git::get_repos(&app)))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn remove_repo(app: tauri::AppHandle, path: String) -> Result<Vec<git::RepoConfig>, String> {
-    git::remove_repo(&app, path)
+async fn add_repo(app: tauri::AppHandle, path: String) -> Result<Vec<git::RepoConfig>, String> {
+    bg(move || git::add_repo(&app, path)).await
 }
 
 #[tauri::command]
-fn repo_status(path: String) -> Result<git::RepoStatus, String> {
-    git::repo_status(&path)
+async fn remove_repo(app: tauri::AppHandle, path: String) -> Result<Vec<git::RepoConfig>, String> {
+    bg(move || git::remove_repo(&app, path)).await
 }
 
 #[tauri::command]
-fn git_log(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
-    git::git_log(&path, limit)
+async fn repo_status(path: String) -> Result<git::RepoStatus, String> {
+    bg(move || git::repo_status(&path)).await
 }
 
 #[tauri::command]
-fn git_log_all(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
-    git::git_log_all(&path, limit)
+async fn git_log(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
+    bg(move || git::git_log(&path, limit)).await
 }
 
 #[tauri::command]
-fn git_log_refs(
+async fn git_log_all(path: String, limit: u32) -> Result<Vec<git::CommitInfo>, String> {
+    bg(move || git::git_log_all(&path, limit)).await
+}
+
+#[tauri::command]
+async fn git_log_refs(
     path: String,
     refs: Vec<String>,
     limit: u32,
 ) -> Result<Vec<git::CommitInfo>, String> {
-    git::git_log_refs(&path, &refs, limit)
+    bg(move || git::git_log_refs(&path, &refs, limit)).await
 }
 
 #[tauri::command]
-fn git_ref_hashes(
+async fn git_ref_hashes(
     path: String,
     refs: Vec<String>,
     limit: u32,
 ) -> Result<Vec<git::RefHashes>, String> {
-    git::git_ref_hashes(&path, &refs, limit)
+    bg(move || git::git_ref_hashes(&path, &refs, limit)).await
 }
 
 #[tauri::command]
-fn git_commit_branches(
+async fn git_commit_branches(
     path: String,
     hashes: Vec<String>,
 ) -> Result<Vec<git::CommitBranches>, String> {
-    git::git_commit_branches(&path, &hashes)
+    bg(move || git::git_commit_branches(&path, &hashes)).await
 }
 
 #[tauri::command]
-fn repo_unpushed_count(path: String) -> Result<u32, String> {
-    git::repo_unpushed_count(&path)
+async fn repo_unpushed_count(path: String) -> Result<u32, String> {
+    bg(move || git::repo_unpushed_count(&path)).await
 }
 
 #[tauri::command]
-fn file_diff(path: String, file: String, staged: bool) -> Result<git::DiffResult, String> {
-    git::file_diff(&path, &file, staged)
+async fn file_diff(path: String, file: String, staged: bool) -> Result<git::DiffResult, String> {
+    bg(move || git::file_diff(&path, &file, staged)).await
 }
 
 #[tauri::command]
-fn file_content(path: String, file: String) -> Result<git::FileContent, String> {
-    git::file_content(&path, &file)
+async fn file_content(path: String, file: String) -> Result<git::FileContent, String> {
+    bg(move || git::file_content(&path, &file)).await
 }
 
 #[tauri::command]
-fn commit_files(path: String, hash: String) -> Result<Vec<git::CommitFile>, String> {
-    git::commit_files(&path, &hash)
+async fn commit_files(path: String, hash: String) -> Result<Vec<git::CommitFile>, String> {
+    bg(move || git::commit_files(&path, &hash)).await
 }
 
 #[tauri::command]
-fn commit_file_diff(
+async fn commit_file_diff(
     path: String,
     hash: String,
     file: String,
 ) -> Result<git::DiffResult, String> {
-    git::commit_file_diff(&path, &hash, &file)
+    bg(move || git::commit_file_diff(&path, &hash, &file)).await
 }
 
 #[tauri::command]
-fn open_cmd(path: String) -> Result<(), String> {
-    git::open_cmd(&path)
+async fn open_cmd(path: String) -> Result<(), String> {
+    bg(move || git::open_cmd(&path)).await
 }
 
 #[tauri::command]
-fn update_repos(
+async fn update_repos(
     app: tauri::AppHandle,
     repos: Vec<git::RepoConfig>,
 ) -> Result<Vec<git::RepoConfig>, String> {
-    git::update_repos(&app, repos)
+    bg(move || git::update_repos(&app, repos)).await
 }
 
 #[tauri::command]
-fn git_pull(path: String) -> Result<(), String> {
-    git::git_pull(&path)
+async fn git_pull(path: String) -> Result<(), String> {
+    bg(move || git::git_pull(&path)).await
 }
 
 #[tauri::command]
-fn repo_changes_count(path: String) -> Result<u32, String> {
-    git::repo_changes_count(&path)
+async fn repo_changes_count(path: String) -> Result<u32, String> {
+    bg(move || git::repo_changes_count(&path)).await
 }
 
 #[tauri::command]
-fn git_commit(path: String, message: String) -> Result<(), String> {
-    git::git_commit(&path, &message)
+async fn git_commit(path: String, message: String) -> Result<(), String> {
+    bg(move || git::git_commit(&path, &message)).await
 }
 
 #[tauri::command]
-fn git_push(path: String) -> Result<(), String> {
-    git::git_push(&path)
+async fn git_push(path: String) -> Result<(), String> {
+    bg(move || git::git_push(&path)).await
 }
 
 #[tauri::command]
-fn git_branches(path: String) -> Result<Vec<git::BranchInfo>, String> {
-    git::git_branches(&path)
+async fn git_branches(path: String) -> Result<Vec<git::BranchInfo>, String> {
+    bg(move || git::git_branches(&path)).await
 }
 
 #[tauri::command]
-fn git_checkout(path: String, branch: String) -> Result<(), String> {
-    git::git_checkout(&path, &branch)
+async fn git_checkout(path: String, branch: String) -> Result<(), String> {
+    bg(move || git::git_checkout(&path, &branch)).await
 }
 
 #[tauri::command]
-fn git_reset_commit(path: String, hash: String, hard: bool) -> Result<(), String> {
-    git::git_reset_commit(&path, &hash, hard)
+async fn git_reset_commit(path: String, hash: String, hard: bool) -> Result<(), String> {
+    bg(move || git::git_reset_commit(&path, &hash, hard)).await
 }
 
 #[tauri::command]
-fn git_add(path: String, file: String) -> Result<(), String> {
-    git::git_add(&path, &file)
+async fn git_add(path: String, file: String) -> Result<(), String> {
+    bg(move || git::git_add(&path, &file)).await
 }
 
 #[tauri::command]
-fn git_unstage(path: String, file: String) -> Result<(), String> {
-    git::git_unstage(&path, &file)
+async fn git_unstage(path: String, file: String) -> Result<(), String> {
+    bg(move || git::git_unstage(&path, &file)).await
 }
 
 #[tauri::command]
-fn git_discard(path: String, file: String, untracked: bool) -> Result<(), String> {
-    git::git_discard(&path, &file, untracked)
+async fn git_discard(path: String, file: String, untracked: bool) -> Result<(), String> {
+    bg(move || git::git_discard(&path, &file, untracked)).await
 }
 
 #[tauri::command]
-fn git_add_all(path: String) -> Result<(), String> {
-    git::git_add_all(&path)
+async fn git_add_all(path: String) -> Result<(), String> {
+    bg(move || git::git_add_all(&path)).await
 }
 
 #[tauri::command]
-fn git_unstage_all(path: String) -> Result<(), String> {
-    git::git_unstage_all(&path)
+async fn git_unstage_all(path: String) -> Result<(), String> {
+    bg(move || git::git_unstage_all(&path)).await
 }
 
 #[tauri::command]
-fn git_discard_all(path: String, area: String) -> Result<(), String> {
-    git::git_discard_all(&path, &area)
+async fn git_discard_all(path: String, area: String) -> Result<(), String> {
+    bg(move || git::git_discard_all(&path, &area)).await
 }
 
 #[tauri::command]
-fn open_file(path: String) -> Result<(), String> {
-    git::open_file(&path)
+async fn open_file(path: String) -> Result<(), String> {
+    bg(move || git::open_file(&path)).await
 }
 
 #[tauri::command]
-fn open_in_folder(path: String) -> Result<(), String> {
-    git::open_in_folder(&path)
+async fn open_in_folder(path: String) -> Result<(), String> {
+    bg(move || git::open_in_folder(&path)).await
 }
 
 #[tauri::command]
-fn open_folder(path: String) -> Result<(), String> {
-    git::open_folder(&path)
+async fn open_folder(path: String) -> Result<(), String> {
+    bg(move || git::open_folder(&path)).await
 }
 
 #[tauri::command]
-fn scan_package_json(path: String) -> Result<Vec<git::PkgProject>, String> {
-    git::scan_package_json(&path)
+async fn scan_package_json(path: String) -> Result<Vec<git::PkgProject>, String> {
+    bg(move || git::scan_package_json(&path)).await
 }
 
 #[tauri::command]
-fn run_npm(path: String, script: String) -> Result<(), String> {
-    git::run_npm(&path, &script)
+async fn run_npm(path: String, script: String) -> Result<(), String> {
+    bg(move || git::run_npm(&path, &script)).await
 }
 
 #[tauri::command]
-fn term_new(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    terminal::term_new(&app, &path)
+async fn term_new(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    terminal::term_new(&app, &path).await
 }
 
 #[tauri::command]
-fn term_exec(app: tauri::AppHandle, id: String, command: String) -> Result<(), String> {
-    terminal::term_exec(&app, &id, &command)
+async fn term_exec(app: tauri::AppHandle, id: String, command: String) -> Result<(), String> {
+    terminal::term_exec(&app, &id, &command).await
 }
 
 #[tauri::command]
-fn term_echo(app: tauri::AppHandle, id: String, text: String) -> Result<(), String> {
-    terminal::term_echo(&app, &id, &text)
+async fn term_echo(app: tauri::AppHandle, id: String, text: String) -> Result<(), String> {
+    terminal::term_echo(&app, &id, &text).await
 }
 
 #[tauri::command]
-fn term_stop(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    terminal::term_stop(&app, &id)
+async fn term_stop(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    terminal::term_stop(&app, &id).await
 }
 
 /// 用系统默认浏览器打开链接（"关于"弹窗中的 git 地址 / 下载地址）
 #[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("cmd");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，不弹控制台
-    }
-    cmd.arg("/c").arg("start").arg("").arg(&url);
-    cmd.spawn().map_err(|e| format!("打开链接失败: {e}"))?;
-    Ok(())
+async fn open_url(url: String) -> Result<(), String> {
+    bg(move || {
+        let mut cmd = std::process::Command::new("cmd");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，不弹控制台
+        }
+        cmd.arg("/c").arg("start").arg("").arg(&url);
+        cmd.spawn().map_err(|e| format!("打开链接失败: {e}"))?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
