@@ -27,8 +27,8 @@ const TERM_FLUSH_MAX = 800;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.6", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-16",
+  version: "0.2.7", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-19",
 };
 
 interface TermTab {
@@ -1124,6 +1124,7 @@ export default function App() {
         "修复关闭终端卡死：全部命令异步化，git 调用与进程等待不再阻塞界面（窗口可拖拽、按钮可点击）",
         "终端进程树清理改用 Windows Job Object，关闭会话瞬间杀光 cmd 及 npm/node 子进程，无残留",
         "终端输出批量推送（16ms 合并）+ git 命令并发上限，高频输出与多仓库轮询更顺滑",
+        "修复启动命令输出半截：后台定时冲刷缓冲，dev server 静默后残留输出不再卡住；中文跨包拼接消除乱码",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },

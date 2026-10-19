@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -43,6 +43,8 @@ struct TermSession {
     /// 会话对应仓库路径（预留在会话内，当前逻辑未读取）
     #[allow(dead_code)]
     repo: String,
+    /// 停止 OutBatcher 后台定时冲刷线程的标志（kill_session 时置位）
+    out_stop: Arc<AtomicBool>,
     /// Windows：绑定 cmd 进程树的 Job（关闭时秒杀整棵树）
     #[cfg(windows)]
     job: Option<job::JobHandle>,
@@ -94,16 +96,34 @@ fn decode(buf: &[u8]) -> String {
 
 /// 会话输出合并器：reader 线程 push 行，按 FLUSH_INTERVAL 窗口合并 emit。
 /// 两个 reader 线程（stdout/stderr）共享同一个 batcher。
+///
+/// 冲刷由独立的后台定时器线程驱动（而非 read 事件驱动）：
+/// 否则进程（如 npm run dev）吐完一段后进入静默等待时，最后一批数据会一直
+/// 卡在缓冲区——既无新 read 触发 flush，又不会 EOF——前端看到的就是"半截输出"。
 #[derive(Clone)]
 struct OutBatcher {
     buf: Arc<Mutex<Vec<TermLine>>>,
+    app: AppHandle,
+    /// 定时冲刷线程退出标志：会话关闭时由 kill_session 置位
+    stop: Arc<AtomicBool>,
 }
 
 impl OutBatcher {
-    fn new() -> Self {
-        Self {
+    /// 创建 batcher，并启动一个后台定时冲刷线程（每 FLUSH_INTERVAL 毫秒无条件冲刷一次）。
+    fn new(app: AppHandle) -> Self {
+        let batcher = Self {
             buf: Arc::new(Mutex::new(Vec::new())),
-        }
+            app,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        let timer = batcher.clone();
+        std::thread::spawn(move || {
+            while !timer.stop.load(Ordering::Relaxed) {
+                std::thread::sleep(FLUSH_INTERVAL);
+                timer.flush();
+            }
+        });
+        batcher
     }
 
     fn push(&self, line: TermLine) {
@@ -113,13 +133,13 @@ impl OutBatcher {
     }
 
     /// 取出缓冲中全部行并一次性 emit（批量事件，负载为 Vec<TermLine>）
-    fn flush(&self, app: &AppHandle) {
+    fn flush(&self) {
         let lines = match self.buf.lock() {
             Ok(mut g) => std::mem::take(&mut *g),
             Err(_) => return,
         };
         if !lines.is_empty() {
-            let _ = app.emit("term-output", lines);
+            let _ = self.app.emit("term-output", lines);
         }
     }
 }
@@ -128,31 +148,58 @@ fn spawn_reader<R: Read + Send + 'static>(
     mut stream: R,
     id: String,
     is_err: bool,
-    app: AppHandle,
     batcher: OutBatcher,
 ) {
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
-        let mut last = Instant::now();
+        // 跨 read 携带的不完整 UTF-8 尾字节：一次 read 最多 4096 字节，边界处可能
+        // 把一个多字节字符（中文 3 字节）从中间切断。若直接整块 decode，from_utf8
+        // 会失败并错走 GBK 兜底，把半个汉字变成乱码。这里把尾部不完整的字节留到
+        // 下一次 read 拼接，保证 push 出去的字符串都是合法 UTF-8。
+        let mut carry: Vec<u8> = Vec::new();
         loop {
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    batcher.push(TermLine {
-                        id: id.clone(),
-                        text: decode(&buf[..n]),
-                        is_err,
-                    });
-                    if last.elapsed() >= FLUSH_INTERVAL {
-                        batcher.flush(&app);
-                        last = Instant::now();
+                    let mut chunk = Vec::with_capacity(carry.len() + n);
+                    chunk.extend_from_slice(&carry);
+                    carry.clear();
+                    chunk.extend_from_slice(&buf[..n]);
+
+                    // 找出完整 UTF-8 前缀；尾部不完整的字节存回 carry
+                    let valid_up_to = match std::str::from_utf8(&chunk) {
+                        Ok(_) => chunk.len(),
+                        Err(e) => {
+                            let pos = e.valid_up_to();
+                            carry.extend_from_slice(&chunk[pos..]);
+                            pos
+                        }
+                    };
+                    if valid_up_to > 0 {
+                        batcher.push(TermLine {
+                            id: id.clone(),
+                            // 此处已是合法 UTF-8，可直接解包
+                            text: unsafe {
+                                std::str::from_utf8_unchecked(&chunk[..valid_up_to])
+                            }
+                            .to_string(),
+                            is_err,
+                        });
                     }
+                    // 冲刷由 OutBatcher 后台定时器负责，这里不再 read 触发
                 }
                 Err(_) => break,
             }
         }
-        // 收尾：把剩余未冲刷的行全部吐出，避免尾部输出丢失
-        batcher.flush(&app);
+        // 收尾：吐出 carry 里残留的半截字节（进程退出时可能刚好卡在多字节中间），
+        // 用损失替换解码避免尾部丢失
+        if !carry.is_empty() {
+            batcher.push(TermLine {
+                id: id.clone(),
+                text: decode(&carry),
+                is_err,
+            });
+        }
     });
 }
 
@@ -202,9 +249,9 @@ fn term_new_blocking(app: &AppHandle, repo: &str) -> Result<String, String> {
     #[cfg(not(windows))]
     let job = None;
 
-    let batcher = OutBatcher::new();
-    spawn_reader(stdout, id.clone(), false, app.clone(), batcher.clone());
-    spawn_reader(stderr, id.clone(), true, app.clone(), batcher.clone());
+    let batcher = OutBatcher::new(app.clone());
+    spawn_reader(stdout, id.clone(), false, batcher.clone());
+    spawn_reader(stderr, id.clone(), true, batcher.clone());
 
     // 就绪提示走同一条批量事件通道（单元素数组）
     let _ = app.emit(
@@ -224,6 +271,7 @@ fn term_new_blocking(app: &AppHandle, repo: &str) -> Result<String, String> {
                 child,
                 stdin,
                 repo: repo.to_string(),
+                out_stop: batcher.stop.clone(),
                 #[cfg(windows)]
                 job,
             },
@@ -287,6 +335,8 @@ pub async fn term_echo(app: &AppHandle, id: &str, text: &str) -> Result<(), Stri
 ///   Job 不可用时降级 taskkill（detach 不等待）+ 有界等待。
 /// - 其他平台：直接 kill + wait。
 fn kill_session(s: &mut TermSession) {
+    // 先停掉后台定时冲刷线程，避免线程泄漏
+    s.out_stop.store(true, Ordering::Relaxed);
     #[cfg(windows)]
     {
         if let Some(job) = s.job.take() {
