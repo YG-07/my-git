@@ -12,6 +12,8 @@ interface Props {
   changes: Record<string, number>;
   /** 每个仓库本地领先远程（未推送）的提交数（path -> count，仅 >0 显示） */
   unpushed: Record<string, number>;
+  /** 每个仓库远程领先本地（未拉取）的提交数（path -> count，仅 >0 显示） */
+  unpulled: Record<string, number>;
   /** 侧栏宽度（px），由父级拖拽分割线控制 */
   width?: number;
   selectedPath: string | null;
@@ -61,6 +63,7 @@ export default function Sidebar({
   repos,
   changes,
   unpushed,
+  unpulled,
   width,
   selectedPath,
   theme,
@@ -480,6 +483,14 @@ export default function Sidebar({
                           title={`未推送：本地领先远程 ${unpushed[r.path]} 个提交（已提交但未推送到远程）`}
                         >
                           {unpushed[r.path]}↑
+                        </span>
+                      )}
+                      {unpulled[r.path] > 0 && (
+                        <span
+                          className="repo-unpulled-badge"
+                          title={`未拉取：远程领先本地 ${unpulled[r.path]} 个提交（远程有新提交待拉取）`}
+                        >
+                          {unpulled[r.path]}↓
                         </span>
                       )}
                       <button

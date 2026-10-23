@@ -859,6 +859,18 @@ pub fn repo_unpushed_count(repo: &str) -> Result<u32, String> {
     }
 }
 
+/// 远程领先本地（尚未拉取）的提交数，用于侧栏徽标；
+/// 无上游跟踪或分离头指针时返回 0。
+pub fn repo_unpulled_count(repo: &str) -> Result<u32, String> {
+    match run_git(repo, &["rev-list", "--count", "HEAD..@{upstream}"]) {
+        Ok(out) => {
+            let s = String::from_utf8_lossy(&out).trim().to_string();
+            Ok(s.parse::<u32>().unwrap_or(0))
+        }
+        Err(_) => Ok(0), // 无上游 / 分离头指针 → 视为 0
+    }
+}
+
 pub fn git_pull(repo: &str) -> Result<(), String> {
     run_git_long(repo, &["pull"])?;
     Ok(())

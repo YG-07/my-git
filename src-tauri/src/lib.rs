@@ -84,6 +84,11 @@ async fn repo_unpushed_count(path: String) -> Result<u32, String> {
 }
 
 #[tauri::command]
+async fn repo_unpulled_count(path: String) -> Result<u32, String> {
+    bg(move || git::repo_unpulled_count(&path)).await
+}
+
+#[tauri::command]
 async fn file_diff(path: String, file: String, staged: bool) -> Result<git::DiffResult, String> {
     bg(move || git::file_diff(&path, &file, staged)).await
 }
@@ -322,6 +327,7 @@ pub fn run() {
             git_ref_hashes,
             git_commit_branches,
             repo_unpushed_count,
+            repo_unpulled_count,
             file_diff,
             file_content,
             commit_files,

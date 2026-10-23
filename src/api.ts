@@ -64,6 +64,7 @@ export const api = {
   gitCommitBranches: (path: string, hashes: string[]) =>
     invoke<CommitBranches[]>("git_commit_branches", { path, hashes }),
   repoUnpushedCount: (path: string) => invoke<number>("repo_unpushed_count", { path }),
+  repoUnpulledCount: (path: string) => invoke<number>("repo_unpulled_count", { path }),
   runNpm: (path: string, script: string) =>
     invoke<void>("run_npm", { path, script }),
   termNew: (path: string) => invoke<string>("term_new", { path }),

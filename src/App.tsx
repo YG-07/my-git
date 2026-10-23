@@ -114,6 +114,8 @@ export default function App() {
   const [repoChanges, setRepoChanges] = useState<Record<string, number>>({});
   // 每个仓库本地领先远程（未推送）的提交数
   const [repoUnpushed, setRepoUnpushed] = useState<Record<string, number>>({});
+  // 每个仓库远程领先本地（未拉取）的提交数
+  const [repoUnpulled, setRepoUnpulled] = useState<Record<string, number>>({});
   // 侧栏宽度（拖拽分割线调整，localStorage 记住）
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const v = parseInt(localStorage.getItem("gpSidebarWidth") ?? "272", 10);
@@ -446,10 +448,25 @@ export default function App() {
     setRepoUnpushed(Object.fromEntries(entries));
   }, []);
 
-  // 侧栏计数（更改数 + 未推送数）统一刷新入口
+  // 侧栏每个仓库"远程领先本地"的提交数（仓库列表变化时刷新）
+  const loadRepoUnpulled = useCallback(async () => {
+    const rs = reposRef.current;
+    const entries = await Promise.all(
+      rs.map(async (r) => {
+        try {
+          return [r.path, await api.repoUnpulledCount(r.path)] as const;
+        } catch {
+          return [r.path, 0] as const;
+        }
+      }),
+    );
+    setRepoUnpulled(Object.fromEntries(entries));
+  }, []);
+
+  // 侧栏计数（更改数 + 未推送数 + 未拉取数）统一刷新入口
   const refreshSidebarCounts = useCallback(async () => {
-    await Promise.all([loadRepoChanges(), loadRepoUnpushed()]);
-  }, [loadRepoChanges, loadRepoUnpushed]);
+    await Promise.all([loadRepoChanges(), loadRepoUnpushed(), loadRepoUnpulled()]);
+  }, [loadRepoChanges, loadRepoUnpushed, loadRepoUnpulled]);
 
   // 改动数自动刷新：进入软件先刷一次；窗口聚焦时每 30 秒刷新，失焦（后台/托盘）暂停
   useEffect(() => {
@@ -531,7 +548,7 @@ export default function App() {
     [],
   );
 
-  // 刷新选中仓库：状态 + 提交记录 + 侧栏（更改数 + 未推送数）统一刷新入口
+  // 刷新选中仓库：状态 + 提交记录 + 侧栏（更改数 + 未推送数 + 未拉取数）统一刷新入口
   const refreshAll = useCallback(
     async (silent = false) => {
       await refresh(silent);
@@ -832,7 +849,8 @@ export default function App() {
                 } catch {
                   /* 终端提示失败不影响切换 */
                 }
-                refresh(false);
+                // 切换分支会改变工作区状态与上游，侧栏三个计数同步刷新
+                refreshAll(false);
               })
               .catch((e) => setError(String(e)));
           },
@@ -841,7 +859,7 @@ export default function App() {
         setError(String(e));
       }
     },
-    [ask, refresh, termEchoOp],
+    [ask, refreshAll, termEchoOp],
   );
 
   const handleRepoAction = useCallback(
@@ -966,7 +984,8 @@ export default function App() {
           .gitResetCommit(p, hash, hard)
           .then(() => {
             setToast(hard ? "已硬回滚" : "已软回滚（改动保留在暂存区）");
-            refresh(false);
+            // 回滚会改变工作区改动与领先/落后提交数，侧栏三个计数同步刷新
+            refreshAll(false);
           })
           .catch((e) => setError(String(e)));
       ask({
@@ -1001,7 +1020,7 @@ export default function App() {
         },
       });
     },
-    [ask, refresh],
+    [ask, refreshAll],
   );
 
   // ---------- 启动 tab：npm run 走内嵌终端 ----------
@@ -1161,6 +1180,7 @@ export default function App() {
           repos={repos}
           changes={repoChanges}
           unpushed={repoUnpushed}
+          unpulled={repoUnpulled}
           width={sidebarWidth}
           selectedPath={selectedPath}
           theme={theme}

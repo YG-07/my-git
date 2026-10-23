@@ -21,6 +21,7 @@
   --blue: #569cd6;
   --warn: #e8920c;
   --unpushed: #3fb950;
+  --unpulled: #e8920c;
   --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
   --add-bg: rgba(46, 160, 67, 0.15);
   --add-text: rgba(46, 160, 67, 0.35);
@@ -52,6 +53,7 @@ html[data-theme="light"] {
   --blue: #1a6fb5;
   --warn: #c2750a;
   --unpushed: #2da44e;
+  --unpulled: #c2750a;
   --add-bg: rgba(46, 160, 67, 0.14);
   --add-text: rgba(30, 120, 50, 0.4);
   --remove-bg: rgba(215, 80, 70, 0.14);
@@ -82,6 +84,7 @@ html[data-theme="eye"] {
   --blue: #2f5f9e;
   --warn: #9a6a10;
   --unpushed: #2e7d32;
+  --unpulled: #9a6a10;
   --add-bg: rgba(46, 125, 50, 0.13);
   --add-text: rgba(30, 100, 40, 0.4);
   --remove-bg: rgba(181, 69, 47, 0.13);
@@ -310,7 +313,22 @@ body {
   font-weight: 600;
 }
 
-/* 护眼主题下未同步数用灰色（避免与护眼绿背景混同） */
+/* 未拉取数量徽标：仅 >0 显示，用橙色（与更改数蓝色、未推送数绿色区分），提醒远程有新提交待拉取 */
+.repo-unpulled-badge {
+  flex-shrink: 0;
+  background: var(--unpulled);
+  color: #fff;
+  border-radius: 8px;
+  font-size: 0.714rem;
+  padding: 0 5px;
+  line-height: 15px;
+  min-width: 17px;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* 护眼主题下未推送徽标用灰色（避免与护眼绿背景混同）；
+   未拉取徽标用棕色，保证更改（绿）/未推送（灰）/未拉取（棕）三色可区分 */
 html[data-theme="eye"] .repo-unpushed-badge {
   background: #6b6b6b;
 }
