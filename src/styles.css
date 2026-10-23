@@ -401,6 +401,35 @@ body.col-resizing * {
   cursor: col-resize !important;
 }
 
+/* 侧栏收起后左侧的展开按钮（Ctrl+B 的鼠标入口） */
+.sidebar-expand-tab {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  width: 16px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-left: none;
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-header);
+  color: var(--fg-dim);
+  cursor: pointer;
+  font-size: 0.786rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-family: inherit;
+}
+
+.sidebar-expand-tab:hover {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+}
+
 /* 仓库头部 */
 .repo-header {
   background: var(--bg-header);
@@ -471,6 +500,12 @@ body.col-resizing * {
   background: var(--accent-hover);
 }
 
+/* 小号按钮（分支筛选弹窗内的 全选/清空 等） */
+.btn.tiny {
+  padding: 2px 8px;
+  font-size: 0.75rem;
+}
+
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
@@ -489,6 +524,24 @@ body.col-resizing * {
 
 .btn.primary:hover {
   background: var(--accent-hover);
+}
+
+/* 镂空按钮：透明底 + 描边（取消等次要操作用，与实心"保存"区分） */
+.btn.ghost {
+  background: transparent;
+  border: 1px solid var(--border-light);
+  color: var(--fg);
+}
+
+.btn.ghost:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+  border-color: var(--accent);
+}
+
+.btn.ghost:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* 选项卡 */
@@ -711,6 +764,170 @@ body.col-resizing * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 分栏模式下左侧列表当前预览的文件 */
+.file-row.selected {
+  background: var(--bg-active);
+}
+
+/* ============ 更改页分栏（左文件列表 + 右差异预览） ============ */
+
+.changes-split {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.changes-split-list {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.changes-split-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ============ Diff 编辑模式（VS Code 式：左旧只读 + 右新可编辑） ============ */
+
+.diff-edit {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.diff-edit-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-edit-col + .diff-edit-col {
+  border-left: 1px solid var(--border);
+}
+
+.diff-edit-head {
+  padding: 4px 12px;
+  font-size: 0.75rem;
+  color: var(--fg-dim);
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-edit-scroll {
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* 右侧编辑区：唯一滚动容器（纵向滚动条在此，横向长行也可滚动） */
+.diff-edit-area {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 内容堆叠：max-content 撑开横向滚动范围，min-width 保证短行时铺满 */
+/* 字体度量与高亮层/输入层完全一致：保证左列（旧版本）与右列行距相同、逐行对齐 */
+.diff-edit-stack {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+  font-family: var(--mono);
+  font-size: 0.893rem;
+  line-height: 1.5;
+}
+
+/* 旧版本列的内容堆叠：与高亮层的 padding（8px 0）一致，保证两列逐行对齐、总高度相同 */
+.diff-edit-stack-old {
+  padding: 8px 0;
+}
+
+/* 高亮层与输入层：同字体 / 同行高 / 同 white-space / 同行首偏移，且被同一容器滚动 */
+.diff-edit-highlight,
+.diff-edit-input {
+  margin: 0;
+  border: none;
+  font-family: var(--mono);
+  font-size: 0.893rem;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 4;
+}
+
+/* 高亮层：文档流内撑开滚动高度；pointer-events 交给输入层 */
+.diff-edit-highlight {
+  padding: 8px 0;
+  pointer-events: none;
+  color: var(--fg);
+}
+
+/* 输入层：绝对定位铺满内容区，自身不滚动（避免双层滚动互相错位） */
+.diff-edit-input {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  resize: none;
+  outline: none;
+  padding: 8px 12px 8px calc(12px + 2.5em);
+  background: transparent;
+  color: transparent;
+  caret-color: var(--fg-bright);
+}
+
+.diff-edit-input:disabled {
+  opacity: 0.6;
+}
+
+.diff-edit-line {
+  display: flex;
+  padding: 0 12px;
+}
+
+.diff-edit-line .gutter {
+  flex-shrink: 0;
+  width: 2.5em;
+}
+
+.diff-edit-line .line-text {
+  min-width: 0;
+  white-space: pre;
+}
+
+.diff-edit-line.add {
+  background: var(--add-bg);
+}
+
+.diff-edit-line.add .line-text {
+  background: var(--add-text);
+}
+
+.diff-edit-line.remove {
+  background: var(--remove-bg);
+}
+
+.diff-edit-line.remove .line-text {
+  background: var(--remove-text);
+}
+
+.diff-edit-empty {
+  padding: 12px 16px;
+  color: var(--fg-dim);
+  font-size: 0.857rem;
 }
 
 /* ============ Diff 预览 ============ */
@@ -945,26 +1162,22 @@ body.col-resizing * {
   gap: 8px;
 }
 
+/* 提交详情头部：三排固定 —— 第1排按钮、第2排 commit 信息、第3排 hash，均单行省略 */
 .commit-detail-head {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  align-items: flex-start;
+  min-width: 0;
 }
 
 .commit-detail-title {
   font-size: 1.143rem;
   font-weight: 600;
   color: var(--fg-bright);
-  margin-top: 6px;
-}
-
-.commit-detail-meta {
-  display: flex;
-  gap: 14px;
-  font-size: 0.857rem;
-  color: var(--fg-dim);
-  flex-wrap: wrap;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .detail-files {
@@ -1426,37 +1639,22 @@ body.dragging * {
 
 /* ============ 提交详情（完整 hash） ============ */
 
-.commit-detail-head {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-}
-
-.commit-detail-body {
-  flex: 1;
-  min-width: 0;
-}
-
+/* 头部第一排：返回列表 + 复制 hash */
 .commit-detail-actions {
+  display: flex;
+  gap: 6px;
   flex-shrink: 0;
 }
 
+/* 第三排：完整 hash，单行省略（作者/日期移入 title 提示） */
 .commit-hash.full {
   font-family: var(--mono);
   font-size: 0.857rem;
   color: var(--fg-dim);
-  word-break: break-all;
-}
-
-.commit-detail-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 0.857rem;
-  color: var(--fg-dim2);
-  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* ============ 启动 tab ============ */

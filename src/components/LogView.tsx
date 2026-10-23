@@ -15,15 +15,11 @@ interface Props {
   logRefs: string[] | null;
   onLogRefsChange: (refs: string[] | null) => void;
   currentBranch: string;
-  selected: CommitDetail | null;
-  filesLoading: boolean;
   /** 当前已加载的提交条数上限（用于"加载更多"） */
   logLimit: number;
   /** 加载更多提交 */
   onLoadMore: () => void;
   onOpenCommit: (c: CommitInfo) => void;
-  onBackList: () => void;
-  onOpenCommitDiff: (hash: string, file: string) => void;
   onResetCommit: (hash: string, message: string) => void;
   onError: (msg: string | null) => void;
   onToast: (msg: string) => void;
@@ -182,19 +178,34 @@ function stopIfTextSelected(e: React.MouseEvent) {
   if (sel.length > 0) e.stopPropagation();
 }
 
+/** 文件行右键菜单（提交详情左侧列表与旧版提交详情共用） */
+function fileMenu(
+  e: React.MouseEvent,
+  f: CommitFile,
+  repoPath: string,
+  onError: (msg: string | null) => void,
+  openMenu: (e: React.MouseEvent, items: MenuItem[]) => void,
+) {
+  const abs = fileAbsPath(repoPath, f.path);
+  const items: MenuItem[] = [
+    { label: "打开文件", onClick: () => api.openFile(abs).catch((x) => onError(String(x))) },
+    { label: "打开文件所在目录", onClick: () => api.openInFolder(abs).catch((x) => onError(String(x))) },
+    { separator: true },
+    { label: "复制文件名", onClick: () => copyText(f.path.split(/[\\/]/).pop() ?? f.path).then((ok) => ok || onError("复制失败")) },
+    { label: "复制全部路径", onClick: () => copyText(abs).then((ok) => ok || onError("复制失败")) },
+  ];
+  openMenu(e, items);
+}
+
 function LogView({
   repoPath,
   logs,
   logRefs,
   onLogRefsChange,
   currentBranch,
-  selected,
-  filesLoading,
   logLimit,
   onLoadMore,
   onOpenCommit,
-  onBackList,
-  onOpenCommitDiff,
   onResetCommit,
   onError,
   onToast,
@@ -340,72 +351,8 @@ function LogView({
     openMenu(e, items);
   };
 
-  const fileMenu = (e: React.MouseEvent, f: CommitFile) => {
-    const abs = fileAbsPath(repoPath, f.path);
-    const items: MenuItem[] = [
-      { label: "打开文件", onClick: () => api.openFile(abs).catch((x) => onError(String(x))) },
-      { label: "打开文件所在目录", onClick: () => api.openInFolder(abs).catch((x) => onError(String(x))) },
-      { separator: true },
-      { label: "复制文件名", onClick: () => copyText(f.path.split(/[\\/]/).pop() ?? f.path).then((ok) => ok || onError("复制失败")) },
-      { label: "复制全部路径", onClick: () => copyText(abs).then((ok) => ok || onError("复制失败")) },
-    ];
-    openMenu(e, items);
-  };
-
-  if (selected) {
-    return (
-      <div className="commit-detail">
-        <div className="commit-detail-head">
-          <button className="btn small" onClick={onBackList}>
-            ‹ 返回列表
-          </button>
-          <div className="commit-detail-body">
-            <div className="commit-detail-title" title={selected.info.message}>
-              {selected.info.message}
-            </div>
-            <div className="commit-detail-meta">
-              <span className="commit-hash full" title="完整 hash（可选中复制）">
-                {selected.info.hash}
-              </span>
-              <span>{selected.info.author}</span>
-              <span>{formatDate(selected.info.date)}</span>
-            </div>
-          </div>
-          <div className="commit-detail-actions">
-            <button
-              className="btn small"
-              title="复制完整 hash"
-              onClick={() => copyText(selected.info.hash)}
-            >
-              复制 hash
-            </button>
-          </div>
-        </div>
-        <div className="group-title">本次提交改动的文件（右键更多操作）</div>
-        {filesLoading && <div className="hint">加载中…</div>}
-        {!filesLoading && selected.files.length === 0 && (
-          <div className="hint">该提交没有文件改动</div>
-        )}
-        <div className="detail-files">
-          {selected.files.map((f) => (
-            <div
-              key={f.path}
-              className="file-row"
-              onClick={() => onOpenCommitDiff(selected.hash, f.path)}
-              onContextMenu={(e) => fileMenu(e, f)}
-              title={`${FILE_STATUS_TEXT[f.status] ?? f.status}：${f.path}（右键更多操作）`}
-            >
-              <span className={`badge badge-${f.status}`}>
-                {FILE_STATUS_LABEL[f.status] ?? f.status}
-              </span>
-              <span className="file-path">{f.path}</span>
-              {f.original && <span className="file-sub">原: {f.original}</span>}
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
+  // 提交详情（文件列表 + 预览）改由 App 在分栏布局中通过 CommitDetailPane 渲染；
+  // 这里 LogView 只负责铺满的提交列表表格，点开某条提交时由 App 切换到分栏。
 
   const visibleBranches = branches
     .filter((b) => showRemote || !b.remote)
@@ -577,6 +524,80 @@ function LogView({
         )}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * 提交详情左栏：提交头（标题 / 完整 hash / 作者 / 日期 + "‹ 返回列表"）+ 改动文件列表。
+ * 由 App 在"分栏"布局的左侧渲染；点开某文件时通过 onOpenCommitDiff 在右栏预览 diff，无编辑逻辑。
+ */
+export function CommitDetailPane({
+  repoPath,
+  detail,
+  filesLoading,
+  selectedFile,
+  onOpenCommitDiff,
+  onBack,
+  onError,
+  openMenu,
+}: {
+  repoPath: string;
+  detail: CommitDetail;
+  filesLoading: boolean;
+  selectedFile: string | null;
+  onOpenCommitDiff: (hash: string, file: string) => void;
+  onBack: () => void;
+  onError: (msg: string | null) => void;
+  openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
+}) {
+  return (
+    <div className="commit-detail">
+      <div className="commit-detail-head">
+        <div className="commit-detail-actions">
+          <button className="btn small" onClick={onBack}>
+            ‹ 返回列表
+          </button>
+          <button
+            className="btn small"
+            title="复制完整 hash"
+            onClick={() => copyText(detail.info.hash)}
+          >
+            复制 hash
+          </button>
+        </div>
+        <div className="commit-detail-title" title={detail.info.message}>
+          {detail.info.message}
+        </div>
+        <div
+          className="commit-hash full"
+          title={`完整 hash（可选中复制） · ${detail.info.author} · ${formatDate(detail.info.date)}`}
+        >
+          {detail.info.hash}
+        </div>
+      </div>
+      <div className="group-title">本次提交改动的文件（右键更多操作）</div>
+      {filesLoading && <div className="hint">加载中…</div>}
+      {!filesLoading && detail.files.length === 0 && (
+        <div className="hint">该提交没有文件改动</div>
+      )}
+      <div className="detail-files">
+        {detail.files.map((f) => (
+          <div
+            key={f.path}
+            className={`file-row ${selectedFile === f.path ? "selected" : ""}`}
+            onClick={() => onOpenCommitDiff(detail.hash, f.path)}
+            onContextMenu={(e) => fileMenu(e, f, repoPath, onError, openMenu)}
+            title={`${FILE_STATUS_TEXT[f.status] ?? f.status}：${f.path}（右键更多操作）`}
+          >
+            <span className={`badge badge-${f.status}`}>
+              {FILE_STATUS_LABEL[f.status] ?? f.status}
+            </span>
+            <span className="file-path">{f.path}</span>
+            {f.original && <span className="file-sub">原: {f.original}</span>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

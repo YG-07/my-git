@@ -13,7 +13,7 @@ import type {
 import Sidebar, { type RepoAction } from "./components/Sidebar";
 import RepoHeader from "./components/RepoHeader";
 import ChangesView from "./components/ChangesView";
-import LogView, { type CommitDetail } from "./components/LogView";
+import LogView, { CommitDetailPane, type CommitDetail } from "./components/LogView";
 import DiffView from "./components/DiffView";
 import StartTab from "./components/StartTab";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
@@ -27,8 +27,8 @@ const TERM_FLUSH_MAX = 800;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.7", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-19",
+  version: "0.2.10", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-23",
 };
 
 interface TermTab {
@@ -109,6 +109,41 @@ const TermLineView = memo(function TermLineView({
   return <div className={`term-line ${isErr ? "err" : ""}`}>{text}</div>;
 });
 
+/** 左右分栏的拖拽分割线（宽度全局记忆：更改页与提交记录页共用同一宽度） */
+function PaneSplitter({
+  width,
+  onWidth,
+}: {
+  width: number;
+  onWidth: (w: number) => void;
+}) {
+  return (
+    <div
+      className="splitter"
+      title="拖拽调整左侧列表宽度（全局记忆，更改页与提交记录页共用）"
+      onMouseDown={(e) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = width; // mousedown 时闭包捕获的即最新宽度
+        let lastW = startW;
+        document.body.classList.add("col-resizing");
+        const onMove = (ev: MouseEvent) => {
+          lastW = Math.min(560, Math.max(200, startW + (ev.clientX - startX)));
+          onWidth(lastW);
+        };
+        const onUp = () => {
+          document.body.classList.remove("col-resizing");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          localStorage.setItem("gpChangesListWidth", String(lastW));
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      }}
+    />
+  );
+}
+
 export default function App() {
   const [repos, setRepos] = useState<RepoConfig[]>([]);
   const [repoChanges, setRepoChanges] = useState<Record<string, number>>({});
@@ -123,6 +158,13 @@ export default function App() {
   });
   const sidebarWidthRef = useRef(sidebarWidth);
   sidebarWidthRef.current = sidebarWidth;
+  // 侧栏是否收起（Ctrl+B 切换，localStorage 记住）
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => localStorage.getItem("gpSidebarCollapsed") === "1",
+  );
+  useEffect(() => {
+    localStorage.setItem("gpSidebarCollapsed", sidebarCollapsed ? "1" : "0");
+  }, [sidebarCollapsed]);
   const [selected, setSelected] = useState<RepoConfig | null>(null);
   const [status, setStatus] = useState<RepoStatus | null>(null);
   const [logs, setLogs] = useState<CommitInfo[]>([]);
@@ -179,6 +221,11 @@ export default function App() {
   const selectedPath = selected?.path ?? null;
   const selectedRef = useRef<RepoConfig | null>(null);
   selectedRef.current = selected;
+  // 更改页/提交记录页固定左右分栏：左侧列表宽度（拖拽分割线调整，localStorage 全局记住，两页共用）
+  const [changesListWidth, setChangesListWidth] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem("gpChangesListWidth") ?? "280", 10);
+    return Number.isFinite(v) ? Math.min(560, Math.max(200, v)) : 280;
+  });
   const termsRef = useRef(terms);
   termsRef.current = terms;
   const activeTermRef = useRef(activeTerm);
@@ -212,10 +259,15 @@ export default function App() {
     localStorage.setItem("gpFontSize", String(fontSize));
   }, [fontSize]);
 
-  // Ctrl/Cmd + +/- 微调字号，Ctrl/Cmd + 0 重置
+  // Ctrl/Cmd + +/- 微调字号，Ctrl/Cmd + 0 重置；
+  // Ctrl/Cmd + B 收起/展开仓库栏，Ctrl/Cmd + ` 展开/收起终端
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // 输入框/编辑区内不劫持快捷键（终端输入、别名输入等）
+      const t = e.target as HTMLElement | null;
+      const inTextField =
+        !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
       const k = e.key;
       if (k === "+" || k === "=") {
         e.preventDefault();
@@ -226,6 +278,12 @@ export default function App() {
       } else if (k === "0") {
         e.preventDefault();
         setFontSize(14);
+      } else if (!inTextField && (k === "b" || k === "B")) {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+      } else if (!inTextField && k === "`") {
+        e.preventDefault();
+        setTermVisible((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -790,6 +848,8 @@ export default function App() {
     async (c: CommitInfo) => {
       const repo = selectedRef.current;
       if (!repo) return;
+      // 左列常驻：点选其他提交时先收起右栏可能开着的旧 diff，避免新旧混淆
+      setView({ kind: "list" });
       setFilesLoading(true);
       try {
         const files = await api.commitFiles(repo.path, c.hash);
@@ -1102,6 +1162,21 @@ export default function App() {
     setView({ kind: "diff", mode: "commit", file, commitHash: hash });
   }, []);
 
+  // ---------- 更改页：保存编辑器中的文件（DiffView 编辑模式调用） ----------
+
+  const handleSaveFileContent = useCallback(
+    async (file: string, content: string, hadCRLF: boolean) => {
+      const repo = selectedRef.current;
+      if (!repo) return;
+      // textarea 会把 CRLF 归一成 LF，保存时按原文件行尾还原，避免整文件 diff 噪音
+      const out = hadCRLF ? content.replace(/\r?\n/g, "\r\n") : content;
+      await api.saveFile(repo.path, file, out);
+      setToast(`已保存 ${file}`);
+      await refreshAll(true);
+    },
+    [refreshAll],
+  );
+
   const handleOpenCmd = useCallback(() => {
     const repo = selectedRef.current;
     if (repo) api.openCmd(repo.path).catch((e) => setError(String(e)));
@@ -1144,6 +1219,12 @@ export default function App() {
         "终端进程树清理改用 Windows Job Object，关闭会话瞬间杀光 cmd 及 npm/node 子进程，无残留",
         "终端输出批量推送（16ms 合并）+ git 命令并发上限，高频输出与多仓库轮询更顺滑",
         "修复启动命令输出半截：后台定时冲刷缓冲，dev server 静默后残留输出不再卡住；中文跨包拼接消除乱码",
+        "更改页固定左右分栏：文件列表居左（分割线宽度全局记忆）、差异预览居右，点文件直接预览无需返回",
+        "差异预览支持 VS Code 式编辑：左侧旧版本（HEAD）只读对照，右侧新版本可直接编辑，红绿标注差异行",
+        "编辑/取消/保存按钮在「单栏|分栏」切换左边；单栏时点编辑自动切到分栏并进入编辑；Ctrl+S 保存、Esc 取消",
+        "快捷键：Ctrl+B 收起/展开仓库栏，Ctrl+` 展开/收起终端",
+        "侧栏仓库项新增未拉取数徽标（远程领先本地），三徽标三色区分；回滚/切换分支后侧栏计数即时刷新",
+        "提交记录改进：列表保持铺满的提交表格，点开一条提交才进入「文件列表 + 差异预览」左右分栏（与更改页同构），仅预览、无编辑逻辑",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },
@@ -1176,49 +1257,62 @@ export default function App() {
   return (
     <div className="app">
       <div className="body">
-        <Sidebar
-          repos={repos}
-          changes={repoChanges}
-          unpushed={repoUnpushed}
-          unpulled={repoUnpulled}
-          width={sidebarWidth}
-          selectedPath={selectedPath}
-          theme={theme}
-          onThemeChange={setTheme}
-          onSelect={handleSelect}
-          onReposChange={handleReposChange}
-          onError={setError}
-          onAddRepo={handleAddRepo}
-          onRefreshChanges={refreshSidebarCounts}
-          onRepoAction={handleRepoAction}
-          openMenu={openMenu}
-          ask={ask}
-        />
-        <div
-          className="splitter"
-          title="拖拽调整侧栏宽度"
-          onMouseDown={(e) => {
-            e.preventDefault();
-            const startX = e.clientX;
-            const startW = sidebarWidthRef.current;
-            document.body.classList.add("col-resizing");
-            const onMove = (ev: MouseEvent) => {
-              const next = Math.min(
-                480,
-                Math.max(180, startW + (ev.clientX - startX)),
-              );
-              setSidebarWidth(next);
-            };
-            const onUp = () => {
-              document.body.classList.remove("col-resizing");
-              window.removeEventListener("mousemove", onMove);
-              window.removeEventListener("mouseup", onUp);
-              localStorage.setItem("gpSidebarWidth", String(sidebarWidthRef.current));
-            };
-            window.addEventListener("mousemove", onMove);
-            window.addEventListener("mouseup", onUp);
-          }}
-        />
+        {!sidebarCollapsed && (
+          <>
+            <Sidebar
+              repos={repos}
+              changes={repoChanges}
+              unpushed={repoUnpushed}
+              unpulled={repoUnpulled}
+              width={sidebarWidth}
+              selectedPath={selectedPath}
+              theme={theme}
+              onThemeChange={setTheme}
+              onSelect={handleSelect}
+              onReposChange={handleReposChange}
+              onError={setError}
+              onAddRepo={handleAddRepo}
+              onRefreshChanges={refreshSidebarCounts}
+              onRepoAction={handleRepoAction}
+              openMenu={openMenu}
+              ask={ask}
+            />
+            <div
+              className="splitter"
+              title="拖拽调整侧栏宽度"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                const startX = e.clientX;
+                const startW = sidebarWidthRef.current;
+                document.body.classList.add("col-resizing");
+                const onMove = (ev: MouseEvent) => {
+                  const next = Math.min(
+                    480,
+                    Math.max(180, startW + (ev.clientX - startX)),
+                  );
+                  setSidebarWidth(next);
+                };
+                const onUp = () => {
+                  document.body.classList.remove("col-resizing");
+                  window.removeEventListener("mousemove", onMove);
+                  window.removeEventListener("mouseup", onUp);
+                  localStorage.setItem("gpSidebarWidth", String(sidebarWidthRef.current));
+                };
+                window.addEventListener("mousemove", onMove);
+                window.addEventListener("mouseup", onUp);
+              }}
+            />
+          </>
+        )}
+        {sidebarCollapsed && (
+          <button
+            className="sidebar-expand-tab"
+            title="展开仓库栏（Ctrl+B）"
+            onClick={() => setSidebarCollapsed(false)}
+          >
+            »
+          </button>
+        )}
         <div className={`main ${termMaximized ? "term-fill" : ""}`}>
           {!selected ? (
             <div className="empty-state">
@@ -1257,44 +1351,115 @@ export default function App() {
               )}
               {toast && <div className="toast-banner">✓ {toast}</div>}
               <div className="content">
-                {view.kind === "diff" ? (
-                  <DiffView
-                    repoPath={selected.path}
-                    view={view}
-                    status={status}
-                    onBack={onDiffBack}
-                    onModeChange={onDiffModeChange}
-                    onError={setError}
-                  />
-                ) : tab === "changes" ? (
-                  <ChangesView
-                    repoPath={selected.path}
-                    status={status}
-                    onOpenFile={handleOpenFile}
-                    onGitOp={handleGitOp}
-                    onGroupAction={handleGroupAction}
-                    onError={setError}
-                    openMenu={openMenu}
-                  />
+                {tab === "changes" ? (
+                  <div className="changes-split">
+                    <div
+                      className="changes-split-list"
+                      style={{ width: changesListWidth }}
+                    >
+                      <ChangesView
+                        repoPath={selected.path}
+                        status={status}
+                        selectedFile={view.kind === "diff" ? view.file : null}
+                        onOpenFile={handleOpenFile}
+                        onGitOp={handleGitOp}
+                        onGroupAction={handleGroupAction}
+                        onError={setError}
+                        openMenu={openMenu}
+                      />
+                    </div>
+                    <PaneSplitter
+                      width={changesListWidth}
+                      onWidth={setChangesListWidth}
+                    />
+                    <div className="changes-split-main">
+                      {view.kind === "diff" ? (
+                        <DiffView
+                          repoPath={selected.path}
+                          view={view}
+                          status={status}
+                          onBack={onDiffBack}
+                          onModeChange={onDiffModeChange}
+                          onError={setError}
+                          hideBack
+                          editable
+                          onSaveFile={handleSaveFileContent}
+                          ask={ask}
+                        />
+                      ) : (
+                        <div className="center-hint">
+                          <div className="big-hint">⇄</div>
+                          在左侧选择文件，在此预览差异
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 ) : tab === "log" ? (
-                  <LogView
-                    repoPath={selected.path}
-                    logs={logs}
-                    logRefs={logRefs}
-                    onLogRefsChange={setLogRefs}
-                    currentBranch={status?.branch ?? ""}
-                    selected={commitDetail}
-                    filesLoading={filesLoading}
-                    logLimit={logLimit}
-                    onLoadMore={onLogLoadMore}
-                    onOpenCommit={openCommit}
-                    onBackList={() => setCommitDetail(null)}
-                    onOpenCommitDiff={handleOpenCommitDiff}
-                    onResetCommit={handleResetCommit}
-                    onError={setError}
-                    onToast={setToast}
-                    openMenu={openMenu}
-                  />
+                  commitDetail ? (
+                    <div className="changes-split">
+                      <div
+                        className="changes-split-list"
+                        style={{ width: changesListWidth }}
+                      >
+                        <CommitDetailPane
+                          repoPath={selected.path}
+                          detail={commitDetail}
+                          filesLoading={filesLoading}
+                          selectedFile={view.kind === "diff" ? view.file : null}
+                          onOpenCommitDiff={handleOpenCommitDiff}
+                          onBack={() => setCommitDetail(null)}
+                          onError={setError}
+                          openMenu={openMenu}
+                        />
+                      </div>
+                      <PaneSplitter
+                        width={changesListWidth}
+                        onWidth={setChangesListWidth}
+                      />
+                      <div className="changes-split-main">
+                        {view.kind === "diff" ? (
+                          <DiffView
+                            repoPath={selected.path}
+                            view={view}
+                            status={status}
+                            onBack={onDiffBack}
+                            onModeChange={onDiffModeChange}
+                            onError={setError}
+                            hideBack
+                            statusOverride={
+                              view.mode === "commit" &&
+                              commitDetail &&
+                              view.commitHash === commitDetail.hash
+                                ? commitDetail.files.find(
+                                    (f) => f.path === view.file,
+                                  )?.status
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <div className="center-hint">
+                            <div className="big-hint">⇄</div>
+                            在左侧选择文件，在此预览改动
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <LogView
+                      repoPath={selected.path}
+                      logs={logs}
+                      logRefs={logRefs}
+                      onLogRefsChange={setLogRefs}
+                      currentBranch={status?.branch ?? ""}
+                      logLimit={logLimit}
+                      onLoadMore={onLogLoadMore}
+                      onOpenCommit={openCommit}
+                      onResetCommit={handleResetCommit}
+                      onError={setError}
+                      onToast={setToast}
+                      openMenu={openMenu}
+                    />
+                  )
                 ) : (
                   <StartTab
                     repoPath={selected.path}

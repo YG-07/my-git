@@ -1,6 +1,6 @@
 [package]
 name = "gitpilot"
-version = "0.2.7"
+version = "0.2.10"
 description = "本地 Git 桌面小工具：多仓库管理、工作区改动、提交记录、Diff 预览"
 authors = ["you"]
 edition = "2021"

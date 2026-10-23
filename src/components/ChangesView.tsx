@@ -6,6 +6,8 @@ import type { MenuItem } from "./ContextMenu";
 interface Props {
   repoPath: string;
   status: RepoStatus | null;
+  /** 分栏模式下右侧正在预览的文件路径（左侧列表高亮） */
+  selectedFile?: string | null;
   onOpenFile: (fc: FileChange) => void;
   onGitOp: (op: "add" | "unstage" | "discard", fc: FileChange) => void;
   onGroupAction: (
@@ -39,6 +41,7 @@ const STATUS_TEXT: Record<string, string> = {
 function ChangesView({
   repoPath,
   status,
+  selectedFile,
   onOpenFile,
   onGitOp,
   onGroupAction,
@@ -148,7 +151,7 @@ function ChangesView({
           {g.items.map((c) => (
             <div
               key={c.path}
-              className="file-row"
+              className={`file-row ${c.path === selectedFile ? "selected" : ""}`}
               onClick={() => onOpenFile(c)}
               onContextMenu={(e) => fileMenu(e, c)}
               title={`${STATUS_TEXT[c.status] ?? c.status}：${c.path}（右键更多操作）`}

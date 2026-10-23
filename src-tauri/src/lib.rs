@@ -99,6 +99,16 @@ async fn file_content(path: String, file: String) -> Result<git::FileContent, St
 }
 
 #[tauri::command]
+async fn save_file(path: String, file: String, content: String) -> Result<(), String> {
+    bg(move || git::save_file(&path, &file, content)).await
+}
+
+#[tauri::command]
+async fn file_at_head(path: String, file: String) -> Result<String, String> {
+    bg(move || git::file_at_head(&path, &file)).await
+}
+
+#[tauri::command]
 async fn commit_files(path: String, hash: String) -> Result<Vec<git::CommitFile>, String> {
     bg(move || git::commit_files(&path, &hash)).await
 }
@@ -330,6 +340,8 @@ pub fn run() {
             repo_unpulled_count,
             file_diff,
             file_content,
+            save_file,
+            file_at_head,
             commit_files,
             commit_file_diff,
             open_cmd,

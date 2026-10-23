@@ -835,6 +835,39 @@ pub fn file_content(repo: &str, file: &str) -> Result<FileContent, String> {
     }
 }
 
+/// 保存编辑器中的文件完整内容（更改页分栏模式的实时编辑用）。
+/// 安全约束：只允许仓库内的相对路径（拒绝绝对路径与 ".." 段，防路径逃逸）；
+/// 内容按 UTF-8 原样写盘（与 file_content 的读取口径一致，非 UTF-8 文件不会被读取、也就不会进入编辑）。
+pub fn save_file(repo: &str, file: &str, content: String) -> Result<(), String> {
+    let p = Path::new(file);
+    if p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("非法文件路径".into());
+    }
+    let full = Path::new(repo).join(p);
+    fs::write(&full, content).map_err(|e| format!("保存文件失败: {e}"))
+}
+
+/// 读取文件在 HEAD 中的版本内容（编辑模式的"旧版本"对照列用）；
+/// 未跟踪文件 / 仓库无提交时返回空串（调用方按"无旧版本"处理）。
+pub fn file_at_head(repo: &str, file: &str) -> Result<String, String> {
+    let p = Path::new(file);
+    if p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("非法文件路径".into());
+    }
+    // git show 的 rev 语法用正斜杠，Windows 路径需转换
+    let spec = format!("HEAD:{}", file.replace('\\', "/"));
+    match run_git(repo, &["show", &spec]) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out).to_string()),
+        Err(_) => Ok(String::new()), // 未跟踪 / 无提交 → 无旧版本
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Git 操作：拉取 / 提交 / 推送 / 分支 / 回滚 / 暂存 / 撤销
 // ---------------------------------------------------------------------------

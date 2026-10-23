@@ -29,6 +29,10 @@ export const api = {
     invoke<DiffResult>("file_diff", { path, file, staged }),
   fileContent: (path: string, file: string) =>
     invoke<FileContent>("file_content", { path, file }),
+  saveFile: (path: string, file: string, content: string) =>
+    invoke<void>("save_file", { path, file, content }),
+  fileAtHead: (path: string, file: string) =>
+    invoke<string>("file_at_head", { path, file }),
   commitFiles: (path: string, hash: string) =>
     invoke<CommitFile[]>("commit_files", { path, hash }),
   commitFileDiff: (path: string, hash: string, file: string) =>
