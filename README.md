@@ -4,6 +4,20 @@
 
 当前版本：**v0.2.6**
 
+## 界面预览
+
+<img src="screenshots/screenshot-commits.png" alt="提交记录页" style="width:700px; margin:0 auto; display:block;">
+
+- **提交记录**：按分支筛选的提交历史列表，展示哈希 / 作者 / 时间 / 说明；点击可查看单次提交的文件清单与 Diff。右上角常驻「拉取 / 提交 / 推送 / 刷新」。
+
+<img src="screenshots/screenshot-changes.png" alt="更改页 · Diff 对比" style="width:700px; margin:0 auto; display:block;">
+
+- **更改（工作区改动）**：左侧列出各仓库的分支与改动文件数、+/- 行统计（状态徽标与 VS Code 一致）；右侧逐行 Diff 预览，支持单栏 / 分栏切换与 hunk 高亮。
+
+<img src="screenshots/screenshot-start.png" alt="启动页 · 内嵌终端" style="width:700px; margin:0 auto; display:block;">
+
+- **启动页**：扫描仓库内 `package.json`，列出常用 npm 指令，点击 ★ 收藏、一键在内嵌终端运行；底部多标签终端可直接执行 git / npm 命令。
+
 ## 功能
 
 - **多仓库管理**：添加 / 移除任意本地 Git 仓库文件夹（原生目录选择器，或扫描指定文件夹批量发现仓库），列表持久化保存；支持别名、分组、拖拽排序，侧栏显示各仓库的工作区改动数徽标
