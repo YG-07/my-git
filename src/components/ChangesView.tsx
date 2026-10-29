@@ -11,8 +11,8 @@ interface Props {
   onOpenFile: (fc: FileChange) => void;
   onGitOp: (op: "add" | "unstage" | "discard", fc: FileChange) => void;
   onGroupAction: (
-    area: "staged" | "unstaged",
-    action: "add_all" | "unstage_all" | "discard_all",
+    area: "staged" | "unstaged" | "untracked",
+    action: "add_all" | "unstage_all" | "discard_all" | "clean_all",
   ) => void;
   onError: (msg: string | null) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
@@ -60,9 +60,12 @@ function ChangesView({
   ];
   for (const c of status.changes) {
     if (c.status === "U") groups[0].items.push(c);
+    // 未跟踪文件在后端解析时 unstaged=true，必须在 unstaged 分支之前拦截，
+    // 否则会被错误归入"工作区改动"组；而 git checkout -- . 不删除未跟踪文件，
+    // 会导致"撤销全部"看似无效（文件仍留在列表里）。
+    else if (c.status === "?") groups[3].items.push(c);
     else if (c.staged) groups[1].items.push(c);
     else if (c.unstaged) groups[2].items.push(c);
-    else if (c.status === "?") groups[3].items.push(c);
     else groups[2].items.push(c);
   }
   const visible = groups.filter((g) => g.items.length > 0);
@@ -145,6 +148,18 @@ function ChangesView({
                     ↺
                   </button>
                 </>
+              )}
+              {g.key === "untracked" && (
+                <button
+                  className="icon-btn group-act danger"
+                  title="删除全部未跟踪文件（git clean -fd，二次确认）"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onGroupAction("untracked", "clean_all");
+                  }}
+                >
+                  🗑
+                </button>
               )}
             </span>
           </div>

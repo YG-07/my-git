@@ -201,6 +201,11 @@ async fn git_discard_all(path: String, area: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn git_clean_all(path: String) -> Result<(), String> {
+    bg(move || git::git_clean_all(&path)).await
+}
+
+#[tauri::command]
 async fn open_file(path: String) -> Result<(), String> {
     bg(move || git::open_file(&path)).await
 }
@@ -358,6 +363,7 @@ pub fn run() {
             git_add_all,
             git_unstage_all,
             git_discard_all,
+            git_clean_all,
             open_file,
             open_in_folder,
             open_folder,

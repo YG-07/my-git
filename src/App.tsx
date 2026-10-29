@@ -1003,8 +1003,8 @@ export default function App() {
 
   const handleGroupAction = useCallback(
     (
-      area: "staged" | "unstaged",
-      action: "add_all" | "unstage_all" | "discard_all",
+      area: "staged" | "unstaged" | "untracked",
+      action: "add_all" | "unstage_all" | "discard_all" | "clean_all",
     ) => {
       const repo = selectedRef.current;
       if (!repo) return;
@@ -1013,6 +1013,17 @@ export default function App() {
         api.gitAddAll(p).then(() => refreshAll(true)).catch((e) => setError(String(e)));
       } else if (action === "unstage_all") {
         api.gitUnstageAll(p).then(() => refreshAll(true)).catch((e) => setError(String(e)));
+      } else if (action === "clean_all") {
+        ask({
+          kind: "confirm",
+          title: "删除未跟踪文件",
+          message:
+            "将删除所有未跟踪的文件和目录（git clean -fd），此操作不可恢复，确定吗？",
+          danger: true,
+          okText: "全部删除",
+          onOk: () =>
+            api.gitCleanAll(p).then(() => refreshAll(true)).catch((e) => setError(String(e))),
+        });
       } else {
         const msg =
           area === "staged"

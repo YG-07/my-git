@@ -906,6 +906,11 @@ body.col-resizing * {
 .diff-edit-line .line-text {
   min-width: 0;
   white-space: pre;
+  /* 取消基础 .line-text 的左右 8px padding：
+     textarea 内容起点为 calc(12px + 2.5em)（= EditLine 左 padding + gutter 宽），
+     若 line-text 再自带 8px 左 padding，高亮层文字会比 textarea 光标偏右 8px，
+     肉眼可见光标与字符错位。 */
+  padding: 0;
 }
 
 .diff-edit-line.add {
@@ -1887,7 +1892,7 @@ body.dragging * {
 .diff-split {
   display: flex;
   flex-direction: column;
-  min-width: max-content;
+  min-width: 0;
 }
 
 .diff-split-head {
@@ -1927,7 +1932,9 @@ body.dragging * {
   align-items: stretch;
   min-width: 0;
   border-right: 1px solid var(--border);
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: var(--mono);
   font-size: 0.857rem;
   line-height: 18px;

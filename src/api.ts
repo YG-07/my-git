@@ -54,8 +54,9 @@ export const api = {
     invoke<void>("git_discard", { path, file, untracked }),
   gitAddAll: (path: string) => invoke<void>("git_add_all", { path }),
   gitUnstageAll: (path: string) => invoke<void>("git_unstage_all", { path }),
-  gitDiscardAll: (path: string, area: "staged" | "unstaged") =>
+  gitDiscardAll: (path: string, area: "staged" | "unstaged" | "untracked") =>
     invoke<void>("git_discard_all", { path, area }),
+  gitCleanAll: (path: string) => invoke<void>("git_clean_all", { path }),
   openFile: (path: string) => invoke<void>("open_file", { path }),
   openInFolder: (path: string) => invoke<void>("open_in_folder", { path }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
