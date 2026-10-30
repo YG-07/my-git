@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState } from "react";
 import { api, copyText, repoDisplayName } from "../api";
 import type { RepoConfig, ThemeKey } from "../types";
 import type { MenuItem } from "./ContextMenu";
@@ -27,6 +27,8 @@ interface Props {
   onRepoAction: (action: RepoAction, repo: RepoConfig) => void;
   openMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
   ask: (modal: ModalState) => void;
+  /** 从资源管理器拖文件夹到侧栏时的高亮态（由 App 根据窗口 drag-drop 事件判定） */
+  externalDragOver?: boolean;
 }
 
 const DEFAULT_GROUP = "";
@@ -59,7 +61,7 @@ function groupLabel(g: string): string {
   return g === DEFAULT_GROUP ? DEFAULT_GROUP_LABEL : g;
 }
 
-export default function Sidebar({
+const Sidebar = forwardRef<HTMLDivElement, Props>(function Sidebar({
   repos,
   changes,
   unpushed,
@@ -76,7 +78,8 @@ export default function Sidebar({
   onRepoAction,
   openMenu,
   ask,
-}: Props) {
+  externalDragOver = false,
+}, ref) {
   const [dragSource, setDragSource] = useState<DragSource | null>(null);
   const [pressPos, setPressPos] = useState<{ x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -378,7 +381,11 @@ export default function Sidebar({
     dragging && dragSource?.kind === "repo" && dragSource.path === path;
 
   return (
-    <div className="sidebar" style={width ? { width } : undefined}>
+    <div
+      ref={ref}
+      className={`sidebar ${externalDragOver ? "external-drag-over" : ""}`}
+      style={width ? { width } : undefined}
+    >
       <div className="sidebar-header">
         <span className="sidebar-title">仓库</span>
         <div className="sidebar-actions">
@@ -400,7 +407,7 @@ export default function Sidebar({
           <div className="hint repo-hint">
             还没有仓库
             <br />
-            点击右上角"＋"添加
+            点击右上角"＋"添加，或直接把文件夹拖到这里
           </div>
         )}
         {groups.map((g) => {
@@ -527,4 +534,6 @@ export default function Sidebar({
       </div>
     </div>
   );
-}
+});
+
+export default Sidebar;

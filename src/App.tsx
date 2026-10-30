@@ -27,8 +27,8 @@ const TERM_FLUSH_MAX = 800;
 // ============ 软件信息（"关于"弹窗使用；修改版本/日期只需改这里） ============
 const APP_INFO = {
   name: "GitPilot",
-  version: "0.2.10", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
-  updateDate: "2026-10-23",
+  version: "0.3.0", // 与 src-tauri/Cargo.toml、tauri.conf.json 保持一致
+  updateDate: "2026-10-30",
 };
 
 interface TermTab {
@@ -221,6 +221,10 @@ export default function App() {
   const selectedPath = selected?.path ?? null;
   const selectedRef = useRef<RepoConfig | null>(null);
   selectedRef.current = selected;
+  /** 侧栏根元素 ref：用于判断系统文件拖拽是否落在侧栏区域 */
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  /** 从资源管理器拖文件夹到侧栏时的高亮态 */
+  const [externalDragOver, setExternalDragOver] = useState(false);
   // 更改页/提交记录页固定左右分栏：左侧列表宽度（拖拽分割线调整，localStorage 全局记住，两页共用）
   const [changesListWidth, setChangesListWidth] = useState<number>(() => {
     const v = parseInt(localStorage.getItem("gpChangesListWidth") ?? "280", 10);
@@ -1118,21 +1122,84 @@ export default function App() {
 
   // ---------- 添加 / 选择 ----------
 
+  /** 添加一个仓库路径并选中（"＋"按钮选目录与拖拽释放共用） */
+  const addRepoByPath = useCallback(async (dir: string): Promise<void> => {
+    const rs = await api.addRepo(dir);
+    setRepos(rs);
+    const r = rs.find((x) => x.path === dir) ?? rs[rs.length - 1];
+    if (r) {
+      setSelected(r);
+      setView({ kind: "list" });
+    }
+  }, []);
+
   const handleAddRepo = useCallback(async () => {
     try {
       const dir = await pickFolder();
       if (!dir) return;
-      const rs = await api.addRepo(dir);
-      setRepos(rs);
-      const r = rs.find((x) => x.path === dir) ?? rs[0];
-      if (r) {
-        setSelected(r);
-        setView({ kind: "list" });
-      }
+      await addRepoByPath(dir);
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [addRepoByPath]);
+
+  // ---------- 从资源管理器拖拽文件夹到侧栏直接添加仓库 ----------
+  // Tauri 窗口级 drag-drop 事件：position 为物理像素，相对 webview 左上角；
+  // 除以 devicePixelRatio 换算成 CSS 坐标后与侧栏 DOM 矩形比较，落在侧栏内才接收。
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWindow()
+      .onDragDropEvent(async (event) => {
+        const p = event.payload;
+        if (p.type === "leave") {
+          setExternalDragOver(false);
+          return;
+        }
+        const dpr = window.devicePixelRatio || 1;
+        const cssX = p.position.x / dpr;
+        const cssY = p.position.y / dpr;
+        const rect = sidebarRef.current?.getBoundingClientRect();
+        const overSidebar =
+          !!rect &&
+          cssX >= rect.left &&
+          cssX <= rect.right &&
+          cssY >= rect.top &&
+          cssY <= rect.bottom;
+
+        if (p.type === "enter" || p.type === "over") {
+          setExternalDragOver(overSidebar);
+          return;
+        }
+        // drop
+        setExternalDragOver(false);
+        if (!overSidebar) return;
+        const paths = p.paths;
+        let added = 0;
+        const errors: string[] = [];
+        for (const dir of paths) {
+          try {
+            await addRepoByPath(dir);
+            added++;
+          } catch (e) {
+            errors.push(`${repoName(dir)}: ${String(e)}`);
+          }
+        }
+        if (added > 0) {
+          setToast(`已添加 ${added} 个仓库`);
+          refreshSidebarCounts();
+        }
+        if (errors.length > 0) {
+          setError(errors.join("；"));
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        /* 事件不可用时静默 */
+      });
+    return () => unlisten?.();
+  }, [addRepoByPath, refreshSidebarCounts]);
 
   const handleSelect = useCallback(
     (path: string) => {
@@ -1236,6 +1303,7 @@ export default function App() {
         "快捷键：Ctrl+B 收起/展开仓库栏，Ctrl+` 展开/收起终端",
         "侧栏仓库项新增未拉取数徽标（远程领先本地），三徽标三色区分；回滚/切换分支后侧栏计数即时刷新",
         "提交记录改进：列表保持铺满的提交表格，点开一条提交才进入「文件列表 + 差异预览」左右分栏（与更改页同构），仅预览、无编辑逻辑",
+        "支持从系统资源管理器直接拖拽文件夹到左侧仓库栏，松手即批量添加为 Git 仓库（非 Git 目录自动提示）",
       ],
       links: [
         { label: "Git 仓库", url: "https://gitee.com/dusw/my-git" },
@@ -1271,6 +1339,8 @@ export default function App() {
         {!sidebarCollapsed && (
           <>
             <Sidebar
+              ref={sidebarRef}
+              externalDragOver={externalDragOver}
               repos={repos}
               changes={repoChanges}
               unpushed={repoUnpushed}
